@@ -283,9 +283,9 @@ fun DashboardScreen(
                     colors = CardDefaults.cardColors(
                         containerColor = lerp(NotepadPrimary, Color.Black, 0.85f)
                     ),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
+                    elevation = CardDefaults.cardElevation(defaultElevation = 6.dp)
                 ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
+                    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 18.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -293,29 +293,34 @@ fun DashboardScreen(
                         ) {
                             Text(
                                 text = "Notes",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 8.dp)
                                     .testTag("dashboard_notes_title")
                                     .clickable(onClick = onNavigateToNotes)
                             )
-                            Text(
-                                text = "View all",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier
-                                    .testTag("dashboard_notes_view_all")
-                                    .clickable(onClick = onNavigateToNotes)
-                            )
+                            TextButton(
+                                onClick = onNavigateToNotes,
+                                modifier = Modifier.testTag("dashboard_notes_view_all")
+                            ) {
+                                Text(
+                                    text = "See all",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
                         }
-                        Spacer(modifier = Modifier.height(8.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        Spacer(modifier = Modifier.height(12.dp))
                         val recentNoteId = uiState.recentNoteId
                         val recentNoteTitle = uiState.recentNoteTitle
                         if (recentNoteId != null && recentNoteTitle != null) {
                             Text(
                                 text = recentNoteTitle,
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.titleMedium,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable { onNoteClick(recentNoteId) }
@@ -369,8 +374,8 @@ fun DashboardScreen(
 
     if (showJournalTemplateDialog) {
         val templates = listOf(
-            "free" to "Free Writing",
-            "thought_record" to "Thought Record",
+            "free" to "Just write",
+            "thought_record" to "Reframe",
             "gratitude" to "Gratitude",
             "reflection" to "Daily Reflection",
             "savoring" to "Savoring",
@@ -449,49 +454,48 @@ private fun DashboardSection(
     seeAllTag: String? = null,
     content: @Composable () -> Unit
 ) {
-    val cardColor = lerp(MaterialTheme.colorScheme.surfaceVariant, Color.Black, 0.55f)
+    // Lift the section panels off the AMOLED background so they read as
+    // discrete cards rather than a continuous text doc.
+    val cardColor = lerp(MaterialTheme.colorScheme.surfaceVariant, Color.Black, 0.30f)
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .animateContentSize(),
         colors = CardDefaults.cardColors(containerColor = cardColor),
-        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = 6.dp)
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 18.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                // Title takes available width and wraps to a second line instead
+                // of truncating mid-word with an ellipsis.
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp)
                 )
                 if (onSeeAll != null) {
-                    Row(
-                        modifier = Modifier
-                            .then(if (seeAllTag != null) Modifier.testTag(seeAllTag) else Modifier)
-                            .clickable(onClick = onSeeAll),
-                        verticalAlignment = Alignment.CenterVertically
+                    TextButton(
+                        onClick = onSeeAll,
+                        modifier = if (seeAllTag != null) Modifier.testTag(seeAllTag) else Modifier
                     ) {
                         Text(
                             text = "See all",
-                            style = MaterialTheme.typography.labelMedium,
+                            style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.primary
-                        )
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowForward,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.height(16.dp)
                         )
                     }
                 }
             }
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(10.dp))
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(12.dp))
             content()
         }
     }

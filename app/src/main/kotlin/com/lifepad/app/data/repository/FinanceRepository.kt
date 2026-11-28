@@ -17,7 +17,12 @@ import com.lifepad.app.data.local.entity.HashtagUsageName
 import com.lifepad.app.data.local.entity.TransactionEntity
 import com.lifepad.app.data.local.entity.TransactionType
 import com.lifepad.app.domain.parser.HashtagParser
+import com.lifepad.app.util.TrashStore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -27,7 +32,8 @@ class FinanceRepository @Inject constructor(
     private val categoryDao: CategoryDao,
     private val accountDao: AccountDao,
     private val hashtagDao: HashtagDao,
-    private val budgetDao: BudgetDao
+    private val budgetDao: BudgetDao,
+    private val trashStore: TrashStore
 ) {
     // Transactions
     fun getAllTransactions(): Flow<List<TransactionEntity>> = transactionDao.getAllTransactions()
@@ -69,6 +75,29 @@ class FinanceRepository @Inject constructor(
     }
 
     suspend fun deleteTransaction(transactionId: Long) {
+        try {
+            val tx = transactionDao.getTransactionById(transactionId)
+            if (tx != null) {
+                val obj = JsonObject(
+                    mapOf(
+                        "type" to JsonPrimitive("transaction"),
+                        "id" to JsonPrimitive(tx.id),
+                        "amount" to JsonPrimitive(tx.amount),
+                        "txType" to JsonPrimitive(tx.type.name),
+                        "categoryId" to (tx.categoryId?.let { JsonPrimitive(it) } ?: JsonNull),
+                        "accountId" to (tx.accountId?.let { JsonPrimitive(it) } ?: JsonNull),
+                        "description" to JsonPrimitive(tx.description),
+                        "transactionDate" to JsonPrimitive(tx.transactionDate),
+                        "linkedEntryId" to (tx.linkedEntryId?.let { JsonPrimitive(it) } ?: JsonNull),
+                        "createdAt" to JsonPrimitive(tx.createdAt),
+                        "updatedAt" to JsonPrimitive(tx.updatedAt)
+                    )
+                )
+                trashStore.snapshot("transaction", tx.id, Json.encodeToString(JsonObject.serializer(), obj))
+            }
+        } catch (_: Exception) {
+            // best-effort
+        }
         transactionDao.deleteById(transactionId)
     }
 

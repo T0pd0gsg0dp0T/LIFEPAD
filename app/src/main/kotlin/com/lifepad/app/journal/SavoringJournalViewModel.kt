@@ -6,7 +6,10 @@ import androidx.lifecycle.viewModelScope
 import com.lifepad.app.data.local.entity.JournalEntryEntity
 import com.lifepad.app.data.repository.JournalRepository
 import com.lifepad.app.domain.cbt.SavoringJournalData
+import com.lifepad.app.domain.cbt.SavoringWizardDraft
 import com.lifepad.app.domain.cbt.StructuredDataSerializer
+import com.lifepad.app.domain.cbt.WizardDraftSerializer
+import com.lifepad.app.util.DraftStore
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,15 +28,18 @@ data class SavoringJournalUiState(
     val isLoading: Boolean = true,
     val isSaving: Boolean = false,
     val isSaved: Boolean = false,
+    val wasDraftRestored: Boolean = false,
     val errorMessage: String? = null
 )
 
 @HiltViewModel
 class SavoringJournalViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
-    private val journalRepository: JournalRepository
+    private val journalRepository: JournalRepository,
+    private val draftStore: DraftStore
 ) : ViewModel() {
     private val entryId: Long? = savedStateHandle.get<Long>("entryId")?.takeIf { it != 0L }
+    private val draftKey: String = DraftStore.keySavoring(entryId)
 
     private val _uiState = MutableStateFlow(SavoringJournalUiState(entryId = entryId))
     val uiState: StateFlow<SavoringJournalUiState> = _uiState.asStateFlow()
@@ -42,25 +48,42 @@ class SavoringJournalViewModel @Inject constructor(
         loadEntry()
     }
 
-    private fun loadEntry() {
+    private fun loadEntry(skipDraft: Boolean = false) {
         viewModelScope.launch {
             try {
+                val draft: SavoringWizardDraft? =
+                    if (skipDraft) null
+                    else draftStore.load(draftKey)?.let { WizardDraftSerializer.decode(it) }
+
                 if (entryId != null) {
                     val entry = journalRepository.getEntryById(entryId)
                     if (entry != null && entry.structuredData.isNotBlank()) {
                         val data = StructuredDataSerializer.decodeSavoring(entry.structuredData)
                         _uiState.update {
                             it.copy(
-                                experience = data.experience,
-                                sensoryDetails = data.sensoryDetails,
-                                savoring = data.savoring,
-                                mood = data.mood.coerceIn(1, 10),
-                                entryDate = entry.entryDate,
-                                isLoading = false
+                                experience = draft?.experience?.ifBlank { data.experience } ?: data.experience,
+                                sensoryDetails = draft?.sensoryDetails?.ifBlank { data.sensoryDetails } ?: data.sensoryDetails,
+                                savoring = draft?.savoring?.ifBlank { data.savoring } ?: data.savoring,
+                                mood = (draft?.mood ?: data.mood).coerceIn(1, 10),
+                                entryDate = if (draft != null && draft.entryDate > 0L) draft.entryDate else entry.entryDate,
+                                isLoading = false,
+                                wasDraftRestored = draft != null
                             )
                         }
                     } else {
                         _uiState.update { it.copy(isLoading = false) }
+                    }
+                } else if (draft != null) {
+                    _uiState.update {
+                        it.copy(
+                            experience = draft.experience,
+                            sensoryDetails = draft.sensoryDetails,
+                            savoring = draft.savoring,
+                            mood = draft.mood.coerceIn(1, 10),
+                            entryDate = if (draft.entryDate > 0L) draft.entryDate else it.entryDate,
+                            isLoading = false,
+                            wasDraftRestored = true
+                        )
                     }
                 } else {
                     _uiState.update { it.copy(isLoading = false) }
@@ -71,10 +94,23 @@ class SavoringJournalViewModel @Inject constructor(
         }
     }
 
-    fun onExperienceChange(text: String) { _uiState.update { it.copy(experience = text) } }
-    fun onSensoryDetailsChange(text: String) { _uiState.update { it.copy(sensoryDetails = text) } }
-    fun onSavoringChange(text: String) { _uiState.update { it.copy(savoring = text) } }
-    fun onMoodChange(mood: Int) { _uiState.update { it.copy(mood = mood) } }
+    private fun persistDraft() {
+        val s = _uiState.value
+        if (s.experience.isBlank() && s.sensoryDetails.isBlank() && s.savoring.isBlank()) return
+        val draft = SavoringWizardDraft(
+            experience = s.experience,
+            sensoryDetails = s.sensoryDetails,
+            savoring = s.savoring,
+            mood = s.mood,
+            entryDate = s.entryDate
+        )
+        draftStore.save(draftKey, WizardDraftSerializer.encode(draft))
+    }
+
+    fun onExperienceChange(text: String) { _uiState.update { it.copy(experience = text) }; persistDraft() }
+    fun onSensoryDetailsChange(text: String) { _uiState.update { it.copy(sensoryDetails = text) }; persistDraft() }
+    fun onSavoringChange(text: String) { _uiState.update { it.copy(savoring = text) }; persistDraft() }
+    fun onMoodChange(mood: Int) { _uiState.update { it.copy(mood = mood) }; persistDraft() }
 
     fun onDateChange(dateMillis: Long) {
         val currentCal = java.util.Calendar.getInstance()
@@ -91,6 +127,7 @@ class SavoringJournalViewModel @Inject constructor(
         )
         currentCal.set(java.util.Calendar.MILLISECOND, 0)
         _uiState.update { it.copy(entryDate = currentCal.timeInMillis) }
+        persistDraft()
     }
 
     fun onTimeChange(hour: Int, minute: Int) {
@@ -101,6 +138,7 @@ class SavoringJournalViewModel @Inject constructor(
         cal.set(java.util.Calendar.SECOND, 0)
         cal.set(java.util.Calendar.MILLISECOND, 0)
         _uiState.update { it.copy(entryDate = cal.timeInMillis) }
+        persistDraft()
     }
 
     fun saveEntry() {
@@ -135,6 +173,7 @@ class SavoringJournalViewModel @Inject constructor(
                 val savedId = journalRepository.saveEntry(entry)
                 val actualId = state.entryId ?: savedId
                 _uiState.update { it.copy(entryId = actualId, isSaving = false, isSaved = true) }
+                draftStore.clear(draftKey)
             } catch (e: Exception) {
                 _uiState.update { it.copy(isSaving = false, errorMessage = "Failed to save: ${e.message}") }
             }
@@ -142,4 +181,18 @@ class SavoringJournalViewModel @Inject constructor(
     }
 
     fun clearError() { _uiState.update { it.copy(errorMessage = null) } }
+
+    fun acknowledgeDraftRestored() {
+        _uiState.update { it.copy(wasDraftRestored = false) }
+    }
+
+    fun discardDraft() {
+        draftStore.clear(draftKey)
+        if (entryId == null) {
+            _uiState.value = SavoringJournalUiState(entryId = null, isLoading = false)
+        } else {
+            _uiState.update { it.copy(isLoading = true, wasDraftRestored = false) }
+            loadEntry(skipDraft = true)
+        }
+    }
 }

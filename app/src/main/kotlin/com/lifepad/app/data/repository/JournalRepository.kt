@@ -21,10 +21,17 @@ import com.lifepad.app.domain.cbt.EmotionRating
 import com.lifepad.app.domain.cbt.ThinkingTrap
 import com.lifepad.app.domain.parser.HashtagParser
 import com.lifepad.app.domain.parser.WikilinkParser
+import com.lifepad.app.util.TrashStore
 import java.util.Calendar
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -35,7 +42,8 @@ class JournalRepository @Inject constructor(
     private val hashtagDao: HashtagDao,
     private val entryEmotionDao: EntryEmotionDao,
     private val entryThinkingTrapDao: EntryThinkingTrapDao,
-    private val attachmentDao: AttachmentDao
+    private val attachmentDao: AttachmentDao,
+    private val trashStore: TrashStore
 ) {
     // ...
 
@@ -125,6 +133,45 @@ class JournalRepository @Inject constructor(
     }
 
     suspend fun deleteEntry(entryId: Long) {
+        // Snapshot before delete so accidental taps don't lose data.
+        try {
+            val entry = journalEntryDao.getEntryById(entryId)
+            if (entry != null) {
+                val emotions = entryEmotionDao.getForEntry(entryId).first()
+                val traps = entryThinkingTrapDao.getForEntry(entryId).first()
+                val obj = JsonObject(
+                    mapOf(
+                        "type" to JsonPrimitive("journal_entry"),
+                        "id" to JsonPrimitive(entry.id),
+                        "content" to JsonPrimitive(entry.content),
+                        "mood" to JsonPrimitive(entry.mood),
+                        "template" to JsonPrimitive(entry.template),
+                        "entryDate" to JsonPrimitive(entry.entryDate),
+                        "isPinned" to JsonPrimitive(entry.isPinned),
+                        "structuredData" to JsonPrimitive(entry.structuredData),
+                        "createdAt" to JsonPrimitive(entry.createdAt),
+                        "updatedAt" to JsonPrimitive(entry.updatedAt),
+                        "emotions" to JsonArray(
+                            emotions.map { e ->
+                                JsonObject(
+                                    mapOf(
+                                        "name" to JsonPrimitive(e.emotionName),
+                                        "intensity" to JsonPrimitive(e.intensity),
+                                        "phase" to JsonPrimitive(e.phase)
+                                    )
+                                )
+                            }
+                        ),
+                        "thinkingTraps" to JsonArray(
+                            traps.map { t -> JsonPrimitive(t.trapType) }
+                        )
+                    )
+                )
+                trashStore.snapshot("journal_entry", entry.id, Json.encodeToString(JsonObject.serializer(), obj))
+            }
+        } catch (_: Exception) {
+            // best-effort
+        }
         journalEntryDao.deleteById(entryId)
     }
 

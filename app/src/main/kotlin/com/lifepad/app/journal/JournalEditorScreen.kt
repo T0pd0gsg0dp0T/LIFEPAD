@@ -36,9 +36,11 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.rememberAsyncImagePainter
 import coil.request.ImageRequest
+import com.lifepad.app.components.DraftRestoredSnackbarEffect
 import com.lifepad.app.components.HashtagChip
 import com.lifepad.app.components.InteractiveMarkdownText
 import com.lifepad.app.components.MoodSelector
+import com.lifepad.app.components.PlaceholderText
 import com.lifepad.app.components.ReminderDialog
 import com.lifepad.app.components.TimePickerDialog
 import java.io.File
@@ -57,6 +59,7 @@ fun JournalEditorScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var showDatePicker by remember { mutableStateOf(false) }
     var showTimePicker by remember { mutableStateOf(false) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -108,6 +111,14 @@ fun JournalEditorScreen(
             }
         }
     }
+
+    DraftRestoredSnackbarEffect(
+        wasDraftRestored = uiState.wasDraftRestored,
+        snackbarHostState = snackbarHostState,
+        onDiscard = viewModel::discardDraft,
+        onAcknowledge = viewModel::acknowledgeDraftRestored,
+        message = "Restored unsaved changes from your last session"
+    )
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -184,10 +195,7 @@ fun JournalEditorScreen(
                         }
                     }
                     if (uiState.entryId != null) {
-                        IconButton(onClick = {
-                            viewModel.deleteEntry()
-                            onNavigateBack()
-                        }) {
+                        IconButton(onClick = { showDeleteConfirm = true }) {
                             Icon(Icons.Default.Delete, contentDescription = "Delete")
                         }
                     }
@@ -261,7 +269,7 @@ fun JournalEditorScreen(
                                 .fillMaxWidth()
                                 .padding(horizontal = 16.dp)
                                 .testTag("journal_content_input"),
-                            placeholder = { Text("Write your thoughts... Use #hashtags and [[wikilinks]]") },
+                            placeholder = { PlaceholderText("Write your thoughts. Use #hashtags and [[wikilinks]] to connect ideas.") },
                             colors = TextFieldDefaults.colors(
                                 focusedContainerColor = Color.Transparent,
                                 unfocusedContainerColor = Color.Transparent,
@@ -435,6 +443,24 @@ fun JournalEditorScreen(
                 onDismiss = viewModel::toggleReminderDialog,
                 onConfirm = { title, message, triggerTime, repeatInterval ->
                     viewModel.saveReminder(title, message, triggerTime, repeatInterval)
+                }
+            )
+        }
+
+        if (showDeleteConfirm) {
+            AlertDialog(
+                onDismissRequest = { showDeleteConfirm = false },
+                title = { Text("Delete this entry?") },
+                text = { Text("A recoverable snapshot is saved to the trash folder for 30 days.") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        showDeleteConfirm = false
+                        viewModel.deleteEntry()
+                        onNavigateBack()
+                    }) { Text("Delete") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showDeleteConfirm = false }) { Text("Cancel") }
                 }
             )
         }

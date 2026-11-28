@@ -8,7 +8,10 @@ import com.lifepad.app.data.repository.JournalRepository
 import com.lifepad.app.data.repository.ReminderRepository
 import com.lifepad.app.data.local.entity.ReminderEntity
 import com.lifepad.app.domain.cbt.CheckInJournalData
+import com.lifepad.app.domain.cbt.CheckInWizardDraft
 import com.lifepad.app.domain.cbt.StructuredDataSerializer
+import com.lifepad.app.domain.cbt.WizardDraftSerializer
+import com.lifepad.app.util.DraftStore
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -29,6 +32,7 @@ data class CheckInJournalUiState(
     val isSaved: Boolean = false,
     val showReminderDialog: Boolean = false,
     val reminders: List<ReminderEntity> = emptyList(),
+    val wasDraftRestored: Boolean = false,
     val errorMessage: String? = null
 )
 
@@ -36,9 +40,11 @@ data class CheckInJournalUiState(
 class CheckInJournalViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
     private val journalRepository: JournalRepository,
-    private val reminderRepository: ReminderRepository
+    private val reminderRepository: ReminderRepository,
+    private val draftStore: DraftStore
 ) : ViewModel() {
     private val entryId: Long? = savedStateHandle.get<Long>("entryId")?.takeIf { it != 0L }
+    private val draftKey: String = DraftStore.keyCheckIn(entryId)
 
     private val _uiState = MutableStateFlow(CheckInJournalUiState(entryId = entryId))
     val uiState: StateFlow<CheckInJournalUiState> = _uiState.asStateFlow()
@@ -52,25 +58,42 @@ class CheckInJournalViewModel @Inject constructor(
         }
     }
 
-    private fun loadEntry() {
+    private fun loadEntry(skipDraft: Boolean = false) {
         viewModelScope.launch {
             try {
+                val draft: CheckInWizardDraft? =
+                    if (skipDraft) null
+                    else draftStore.load(draftKey)?.let { WizardDraftSerializer.decode(it) }
+
                 if (entryId != null) {
                     val entry = journalRepository.getEntryById(entryId)
                     if (entry != null && entry.structuredData.isNotBlank()) {
                         val data = StructuredDataSerializer.decodeCheckIn(entry.structuredData)
                         _uiState.update {
                             it.copy(
-                                mood = data.mood.coerceIn(1, 10),
-                                energy = data.energy.coerceIn(0, 100),
-                                stress = data.stress.coerceIn(0, 100),
-                                notes = data.notes,
-                                entryDate = entry.entryDate,
-                                isLoading = false
+                                mood = (draft?.mood ?: data.mood).coerceIn(1, 10),
+                                energy = (draft?.energy ?: data.energy).coerceIn(0, 100),
+                                stress = (draft?.stress ?: data.stress).coerceIn(0, 100),
+                                notes = draft?.notes?.ifBlank { data.notes } ?: data.notes,
+                                entryDate = if (draft != null && draft.entryDate > 0L) draft.entryDate else entry.entryDate,
+                                isLoading = false,
+                                wasDraftRestored = draft != null
                             )
                         }
                     } else {
                         _uiState.update { it.copy(isLoading = false) }
+                    }
+                } else if (draft != null) {
+                    _uiState.update {
+                        it.copy(
+                            mood = draft.mood.coerceIn(1, 10),
+                            energy = draft.energy.coerceIn(0, 100),
+                            stress = draft.stress.coerceIn(0, 100),
+                            notes = draft.notes,
+                            entryDate = if (draft.entryDate > 0L) draft.entryDate else it.entryDate,
+                            isLoading = false,
+                            wasDraftRestored = true
+                        )
                     }
                 } else {
                     _uiState.update { it.copy(isLoading = false) }
@@ -81,10 +104,23 @@ class CheckInJournalViewModel @Inject constructor(
         }
     }
 
-    fun onMoodChange(mood: Int) { _uiState.update { it.copy(mood = mood) } }
-    fun onEnergyChange(value: Int) { _uiState.update { it.copy(energy = value.coerceIn(0, 100)) } }
-    fun onStressChange(value: Int) { _uiState.update { it.copy(stress = value.coerceIn(0, 100)) } }
-    fun onNotesChange(text: String) { _uiState.update { it.copy(notes = text) } }
+    private fun persistDraft() {
+        val s = _uiState.value
+        if (s.notes.isBlank() && s.mood == 5 && s.energy == 50 && s.stress == 50) return
+        val draft = CheckInWizardDraft(
+            mood = s.mood,
+            energy = s.energy,
+            stress = s.stress,
+            notes = s.notes,
+            entryDate = s.entryDate
+        )
+        draftStore.save(draftKey, WizardDraftSerializer.encode(draft))
+    }
+
+    fun onMoodChange(mood: Int) { _uiState.update { it.copy(mood = mood) }; persistDraft() }
+    fun onEnergyChange(value: Int) { _uiState.update { it.copy(energy = value.coerceIn(0, 100)) }; persistDraft() }
+    fun onStressChange(value: Int) { _uiState.update { it.copy(stress = value.coerceIn(0, 100)) }; persistDraft() }
+    fun onNotesChange(text: String) { _uiState.update { it.copy(notes = text) }; persistDraft() }
 
     fun onDateChange(dateMillis: Long) {
         val currentCal = java.util.Calendar.getInstance()
@@ -101,6 +137,7 @@ class CheckInJournalViewModel @Inject constructor(
         )
         currentCal.set(java.util.Calendar.MILLISECOND, 0)
         _uiState.update { it.copy(entryDate = currentCal.timeInMillis) }
+        persistDraft()
     }
 
     fun onTimeChange(hour: Int, minute: Int) {
@@ -111,6 +148,7 @@ class CheckInJournalViewModel @Inject constructor(
         cal.set(java.util.Calendar.SECOND, 0)
         cal.set(java.util.Calendar.MILLISECOND, 0)
         _uiState.update { it.copy(entryDate = cal.timeInMillis) }
+        persistDraft()
     }
 
     fun toggleReminderDialog() {
@@ -167,6 +205,7 @@ class CheckInJournalViewModel @Inject constructor(
                 val savedId = journalRepository.saveEntry(entry)
                 val actualId = state.entryId ?: savedId
                 _uiState.update { it.copy(entryId = actualId, isSaving = false, isSaved = true) }
+                draftStore.clear(draftKey)
             } catch (e: Exception) {
                 _uiState.update { it.copy(isSaving = false, errorMessage = "Failed to save: ${e.message}") }
             }
@@ -174,5 +213,25 @@ class CheckInJournalViewModel @Inject constructor(
     }
 
     fun clearError() { _uiState.update { it.copy(errorMessage = null) } }
+
+    fun acknowledgeDraftRestored() {
+        _uiState.update { it.copy(wasDraftRestored = false) }
+    }
+
+    fun discardDraft() {
+        draftStore.clear(draftKey)
+        if (entryId == null) {
+            // Preserve already-loaded reminders so the dialog state still works.
+            val reminders = _uiState.value.reminders
+            _uiState.value = CheckInJournalUiState(
+                entryId = null,
+                isLoading = false,
+                reminders = reminders
+            )
+        } else {
+            _uiState.update { it.copy(isLoading = true, wasDraftRestored = false) }
+            loadEntry(skipDraft = true)
+        }
+    }
 
 }

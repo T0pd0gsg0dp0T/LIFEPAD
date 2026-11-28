@@ -14,17 +14,13 @@ import com.github.mikephil.charting.data.LineData
 import com.github.mikephil.charting.data.LineDataSet
 import com.github.mikephil.charting.formatter.IndexAxisValueFormatter
 import com.lifepad.app.data.local.entity.NetWorthSnapshotEntity
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import com.lifepad.app.util.DateFormatUtil
 
 @Composable
 fun NetWorthLineChart(
     snapshots: List<NetWorthSnapshotEntity>,
     modifier: Modifier = Modifier
 ) {
-    val dateFormat = SimpleDateFormat("MMM yy", Locale.US)
-
     AndroidView(
         modifier = modifier
             .fillMaxWidth()
@@ -63,7 +59,7 @@ fun NetWorthLineChart(
             val entries = snapshots.mapIndexed { index, snapshot ->
                 Entry(index.toFloat(), snapshot.netWorth.toFloat())
             }
-            val labels = snapshots.map { dateFormat.format(Date(it.snapshotDate)) }
+            val labels = snapshots.map { DateFormatUtil.formatMonthYear(it.snapshotDate) }
 
             val dataSet = LineDataSet(entries, "Net Worth").apply {
                 mode = LineDataSet.Mode.CUBIC_BEZIER

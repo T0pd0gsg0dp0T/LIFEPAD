@@ -95,8 +95,10 @@ class RecurringBillEditorViewModel @Inject constructor(
 
     fun onNameChange(name: String) { _uiState.update { it.copy(name = name) } }
     fun onAmountChange(amount: String) {
-        if (amount.isEmpty() || amount.matches(Regex("^\\d*\\.?\\d*$"))) {
-            _uiState.update { it.copy(amount = amount) }
+        // Accept both . and , as decimal separator
+        val normalized = amount.replace(',', '.')
+        if (normalized.isEmpty() || normalized.matches(Regex("^\\d*\\.?\\d*$"))) {
+            _uiState.update { it.copy(amount = normalized) }
         }
     }
     fun onTypeChange(type: TransactionType) { _uiState.update { it.copy(transactionType = type) } }
@@ -114,7 +116,9 @@ class RecurringBillEditorViewModel @Inject constructor(
             _uiState.update { it.copy(errorMessage = "Please enter a name") }
             return null
         }
-        val amount = state.amount.toDoubleOrNull()
+        // Accept both . and , as decimal separator
+        val normalizedAmount = state.amount.replace(',', '.')
+        val amount = normalizedAmount.toDoubleOrNull()
         if (amount == null || amount <= 0) {
             _uiState.update { it.copy(errorMessage = "Please enter a valid amount") }
             return null

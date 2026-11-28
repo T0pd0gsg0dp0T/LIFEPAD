@@ -49,8 +49,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.lifepad.app.components.DraftRestoredSnackbarEffect
 import com.lifepad.app.components.GuidedStepHeader
 import com.lifepad.app.components.MoodSelector
+import com.lifepad.app.components.PlaceholderText
 import com.lifepad.app.components.StepperIndicator
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -81,6 +83,13 @@ fun SavoringJournalScreen(
             viewModel.clearError()
         }
     }
+
+    DraftRestoredSnackbarEffect(
+        wasDraftRestored = uiState.wasDraftRestored,
+        snackbarHostState = snackbarHostState,
+        onDiscard = viewModel::discardDraft,
+        onAcknowledge = viewModel::acknowledgeDraftRestored
+    )
 
     LaunchedEffect(currentStep) { scrollState.scrollTo(0) }
 
@@ -185,7 +194,7 @@ fun SavoringJournalScreen(
                                 value = uiState.experience,
                                 onValueChange = viewModel::onExperienceChange,
                                 modifier = Modifier.fillMaxWidth().height(160.dp),
-                                placeholder = { Text("Describe the moment") }
+                                placeholder = { PlaceholderText("Describe the moment") }
                             )
                         }
                         1 -> {
@@ -207,7 +216,7 @@ fun SavoringJournalScreen(
                                 value = uiState.sensoryDetails,
                                 onValueChange = viewModel::onSensoryDetailsChange,
                                 modifier = Modifier.fillMaxWidth().height(160.dp),
-                                placeholder = { Text("Sights, sounds, smells, textures, tastes...") }
+                                placeholder = { PlaceholderText("Sights, sounds, smells, textures, tastes...") }
                             )
                         }
                         else -> {
@@ -219,7 +228,7 @@ fun SavoringJournalScreen(
                                 value = uiState.savoring,
                                 onValueChange = viewModel::onSavoringChange,
                                 modifier = Modifier.fillMaxWidth().height(160.dp),
-                                placeholder = { Text("e.g., I'll text Mom about it tonight.") }
+                                placeholder = { PlaceholderText("e.g., I'll text Mom about it tonight.") }
                             )
                         }
                     }

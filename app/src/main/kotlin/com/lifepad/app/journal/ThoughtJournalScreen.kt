@@ -50,9 +50,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.lifepad.app.components.DraftRestoredSnackbarEffect
 import com.lifepad.app.components.EmotionSelector
 import com.lifepad.app.components.GuidedStepHeader
 import com.lifepad.app.components.MoodSelector
+import com.lifepad.app.components.PlaceholderText
 import com.lifepad.app.components.StepperIndicator
 import com.lifepad.app.components.ThinkingTrapSelector
 import com.lifepad.app.components.TimePickerDialog
@@ -88,10 +90,17 @@ fun ThoughtJournalScreen(
         }
     }
 
+    DraftRestoredSnackbarEffect(
+        wasDraftRestored = uiState.wasDraftRestored,
+        snackbarHostState = snackbarHostState,
+        onDiscard = viewModel::discardDraft,
+        onAcknowledge = viewModel::acknowledgeDraftRestored
+    )
+
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Thought Journal") },
+                title = { Text("Reframe") },
                 navigationIcon = {
                     IconButton(onClick = {
                         if (uiState.currentStep > 0) viewModel.prevStep()
@@ -269,7 +278,7 @@ private fun SituationStep(
         modifier = Modifier
             .fillMaxWidth()
             .height(200.dp),
-        placeholder = { Text("Describe your situation") }
+        placeholder = { PlaceholderText("Describe your situation") }
     )
 }
 
@@ -312,7 +321,7 @@ private fun AutomaticThoughtsStep(
         modifier = Modifier
             .fillMaxWidth()
             .height(160.dp),
-        placeholder = { Text("Add your thoughts") }
+        placeholder = { PlaceholderText("Add your thoughts") }
     )
 
     Spacer(modifier = Modifier.height(8.dp))
@@ -357,7 +366,7 @@ private fun EvidenceStep(
             .fillMaxWidth()
             .height(140.dp),
         label = { Text("Evidence for the thought") },
-        placeholder = { Text("What facts support it?") }
+        placeholder = { PlaceholderText("What facts support it?") }
     )
 
     OutlinedTextField(
@@ -367,7 +376,7 @@ private fun EvidenceStep(
             .fillMaxWidth()
             .height(140.dp),
         label = { Text("Evidence against the thought") },
-        placeholder = { Text("What facts might you be leaving out?") }
+        placeholder = { PlaceholderText("What facts might you be leaving out?") }
     )
 }
 
@@ -387,7 +396,7 @@ private fun ReframeStep(
         modifier = Modifier
             .fillMaxWidth()
             .height(140.dp),
-        placeholder = { Text("Examine your thoughts") }
+        placeholder = { PlaceholderText("Examine your thoughts") }
     )
 
     Spacer(modifier = Modifier.height(8.dp))

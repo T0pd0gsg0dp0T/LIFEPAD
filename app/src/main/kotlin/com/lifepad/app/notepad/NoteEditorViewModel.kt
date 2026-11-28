@@ -15,11 +15,16 @@ import com.lifepad.app.data.repository.FinanceRepository
 import com.lifepad.app.data.repository.JournalRepository
 import com.lifepad.app.data.repository.NoteRepository
 import com.lifepad.app.data.repository.ReminderRepository
+import com.lifepad.app.di.AppScope
+import com.lifepad.app.domain.cbt.NoteEditorDraft
+import com.lifepad.app.domain.cbt.WizardDraftSerializer
 import com.lifepad.app.domain.parser.ChecklistParser
 import com.lifepad.app.settings.SettingsRepository
+import com.lifepad.app.util.DraftStore
 import com.lifepad.app.util.FileStorageManager
 import com.lifepad.app.util.MarkdownImageInserter
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -28,7 +33,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.NonCancellable
 import javax.inject.Inject
 
 data class NoteEditorUiState(
@@ -58,6 +62,7 @@ data class NoteEditorUiState(
     val showReminderDialog: Boolean = false,
     val reminders: List<ReminderEntity> = emptyList(),
     val attachments: List<AttachmentEntity> = emptyList(),
+    val wasDraftRestored: Boolean = false,
     val errorMessage: String? = null
 )
 
@@ -71,7 +76,9 @@ class NoteEditorViewModel @Inject constructor(
     private val reminderRepository: ReminderRepository,
     private val attachmentRepository: AttachmentRepository,
     private val settingsRepository: SettingsRepository,
-    private val fileStorageManager: FileStorageManager
+    private val fileStorageManager: FileStorageManager,
+    private val draftStore: DraftStore,
+    @AppScope private val appScope: CoroutineScope
 ) : ViewModel() {
 
     private val noteId: Long? = savedStateHandle.get<Long>("noteId")?.takeIf { it != 0L }
@@ -84,6 +91,7 @@ class NoteEditorViewModel @Inject constructor(
     private var autoSaveJob: Job? = null
     private var journalMentionsJob: Job? = null
     private var hasUnsavedChanges: Boolean = false
+    private val draftKey: String = DraftStore.keyNote(noteId)
 
     init {
         loadNote()
@@ -99,40 +107,76 @@ class NoteEditorViewModel @Inject constructor(
         }
     }
 
-    private fun loadNote() {
+    private fun loadNote(skipDraft: Boolean = false) {
         viewModelScope.launch {
             try {
+                val draftJson = if (skipDraft) null else draftStore.load(draftKey)
+                val draft: NoteEditorDraft? = draftJson?.let { WizardDraftSerializer.decode(it) }
+
                 if (noteId != null) {
                     val note = noteRepository.getNoteById(noteId)
                     if (note != null) {
-                        val items = if (note.isChecklist) {
-                            ChecklistParser.parseChecklist(note.content)
+                        // Prefer draft if it has newer typed content than what's in the DB.
+                        val title = draft?.title?.takeIf { it.isNotBlank() } ?: note.title
+                        val content = draft?.content ?: note.content
+                        val folderId = draft?.folderId ?: note.folderId
+                        val isPinned = draft?.isPinned ?: note.isPinned
+                        val isChecklist = draft?.isChecklist ?: note.isChecklist
+                        val createdAt = if (draft != null && draft.createdAt > 0L) draft.createdAt else note.createdAt
+                        val items = if (isChecklist) {
+                            ChecklistParser.parseChecklist(content)
                         } else emptyList()
                         _uiState.update {
                             it.copy(
-                                title = note.title,
-                                content = note.content,
-                                folderId = note.folderId,
-                                createdAt = note.createdAt,
+                                title = title,
+                                content = content,
+                                folderId = folderId,
+                                createdAt = createdAt,
                                 updatedAt = note.updatedAt,
-                                isPinned = note.isPinned,
-                                isChecklist = note.isChecklist,
+                                isPinned = isPinned,
+                                isChecklist = isChecklist,
                                 checklistItems = items,
-                                isLoading = false
+                                isLoading = false,
+                                wasDraftRestored = draft != null
                             )
                         }
-                        observeJournalMentions(note.title)
+                        if (draft != null) {
+                            // Draft was newer than last persisted save — flush it back to DB.
+                            hasUnsavedChanges = true
+                            scheduleAutoSave()
+                        }
+                        observeJournalMentions(title)
                     } else {
                         _uiState.update { it.copy(isLoading = false) }
                     }
                 } else {
-                    _uiState.update {
-                        it.copy(
-                            isLoading = false,
-                            isChecklist = initialIsChecklist,
-                            folderId = initialFolderId,
-                            isEditing = !it.doubleTapToEditEnabled
-                        )
+                    if (draft != null) {
+                        val items = if (draft.isChecklist) ChecklistParser.parseChecklist(draft.content) else emptyList()
+                        _uiState.update {
+                            it.copy(
+                                title = draft.title,
+                                content = draft.content,
+                                folderId = draft.folderId ?: initialFolderId,
+                                isPinned = draft.isPinned,
+                                isChecklist = draft.isChecklist,
+                                checklistItems = items,
+                                createdAt = if (draft.createdAt > 0L) draft.createdAt else it.createdAt,
+                                isLoading = false,
+                                isEditing = !it.doubleTapToEditEnabled,
+                                wasDraftRestored = true
+                            )
+                        }
+                        hasUnsavedChanges = true
+                        scheduleAutoSave()
+                    } else {
+                        _uiState.update {
+                            it.copy(
+                                isLoading = false,
+                                isChecklist = initialIsChecklist,
+                                folderId = initialFolderId,
+                                isEditing = !it.doubleTapToEditEnabled
+                            )
+                        }
                     }
                 }
             } catch (e: Exception) {
@@ -542,11 +586,29 @@ class NoteEditorViewModel @Inject constructor(
     }
 
     private fun scheduleAutoSave() {
+        // Persist a draft immediately — this is what survives screen-off / process kill.
+        // DraftStore has its own short debounce so this is cheap to call on every keystroke.
+        persistDraft()
         autoSaveJob?.cancel()
         autoSaveJob = viewModelScope.launch {
-            delay(500) // Debounce 500ms
+            delay(300) // Short debounce before committing to the DB.
             saveNote()
         }
+    }
+
+    private fun persistDraft() {
+        val state = _uiState.value
+        // Don't write a draft for a totally empty note.
+        if (state.title.isBlank() && state.content.isBlank()) return
+        val draft = NoteEditorDraft(
+            title = state.title,
+            content = state.content,
+            folderId = state.folderId,
+            isPinned = state.isPinned,
+            isChecklist = state.isChecklist,
+            createdAt = state.createdAt
+        )
+        draftStore.save(draftKey, WizardDraftSerializer.encode(draft))
     }
 
     suspend fun saveNote(): Long? {
@@ -588,6 +650,8 @@ class NoteEditorViewModel @Inject constructor(
                 )
             }
             hasUnsavedChanges = false
+            // Successful DB write — drop the on-disk draft so we don't re-restore stale text.
+            draftStore.clear(draftKey)
             savedId
         } catch (e: Exception) {
             _uiState.update {
@@ -634,17 +698,52 @@ class NoteEditorViewModel @Inject constructor(
         _uiState.update { it.copy(errorMessage = null) }
     }
 
+    fun acknowledgeDraftRestored() {
+        _uiState.update { it.copy(wasDraftRestored = false) }
+    }
+
+    /**
+     * Throws away the restored draft. For a brand-new note, this resets editor
+     * state and deletes any row the auto-save may have already created. For an
+     * existing note, the draft was merged with DB content; we reload from DB.
+     */
+    fun discardDraft() {
+        autoSaveJob?.cancel()
+        draftStore.clear(draftKey)
+        hasUnsavedChanges = false
+        if (noteId == null) {
+            val justCreatedId = _uiState.value.noteId
+            if (justCreatedId != null) {
+                viewModelScope.launch {
+                    runCatching { noteRepository.deleteNote(justCreatedId) }
+                }
+            }
+            val doubleTap = _uiState.value.doubleTapToEditEnabled
+            _uiState.value = NoteEditorUiState(
+                noteId = null,
+                folderId = initialFolderId,
+                isChecklist = initialIsChecklist,
+                isLoading = false,
+                doubleTapToEditEnabled = doubleTap,
+                isEditing = !doubleTap
+            )
+        } else {
+            _uiState.update { it.copy(isLoading = true, wasDraftRestored = false) }
+            loadNote(skipDraft = true)
+        }
+    }
+
     override fun onCleared() {
         super.onCleared()
         // Flush any pending auto-save when navigating away.
-        // NonCancellable lets the save finish even after viewModelScope is cancelled.
-        if (autoSaveJob?.isActive == true) {
+        // viewModelScope is already cancelled here, so we launch on the app-scoped
+        // CoroutineScope to guarantee the save actually runs.
+        if (autoSaveJob?.isActive == true || hasUnsavedChanges) {
             autoSaveJob?.cancel()
-            viewModelScope.launch(NonCancellable) {
-                saveNote()
-            }
-        } else if (hasUnsavedChanges) {
-            viewModelScope.launch(NonCancellable) {
+            // Make sure the latest draft is on disk as a belt-and-suspenders backup
+            // in case the DB write below is interrupted.
+            persistDraft()
+            appScope.launch {
                 saveNote()
             }
         }

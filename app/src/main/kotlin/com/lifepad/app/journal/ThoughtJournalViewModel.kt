@@ -9,6 +9,9 @@ import com.lifepad.app.domain.cbt.EmotionRating
 import com.lifepad.app.domain.cbt.StructuredDataSerializer
 import com.lifepad.app.domain.cbt.ThinkingTrap
 import com.lifepad.app.domain.cbt.ThoughtJournalData
+import com.lifepad.app.domain.cbt.ThoughtWizardDraft
+import com.lifepad.app.domain.cbt.WizardDraftSerializer
+import com.lifepad.app.util.DraftStore
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -44,6 +47,7 @@ data class ThoughtJournalUiState(
     val isLoading: Boolean = true,
     val isSaving: Boolean = false,
     val isSaved: Boolean = false,
+    val wasDraftRestored: Boolean = false,
     val errorMessage: String? = null
 ) {
     val stepLabels = listOf("Get started", "Feelings", "Catch", "Check", "Change", "Reflect")
@@ -53,10 +57,12 @@ data class ThoughtJournalUiState(
 @HiltViewModel
 class ThoughtJournalViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
-    private val journalRepository: JournalRepository
+    private val journalRepository: JournalRepository,
+    private val draftStore: DraftStore
 ) : ViewModel() {
 
     private val entryId: Long? = savedStateHandle.get<Long>("entryId")?.takeIf { it != 0L }
+    private val draftKey: String = DraftStore.keyThought(entryId)
 
     private val _uiState = MutableStateFlow(ThoughtJournalUiState(entryId = entryId))
     val uiState: StateFlow<ThoughtJournalUiState> = _uiState.asStateFlow()
@@ -65,9 +71,12 @@ class ThoughtJournalViewModel @Inject constructor(
         loadEntry()
     }
 
-    private fun loadEntry() {
+    private fun loadEntry(skipDraft: Boolean = false) {
         viewModelScope.launch {
             try {
+                val draftJson = if (skipDraft) null else draftStore.load(draftKey)
+                val draft: ThoughtWizardDraft? = draftJson?.let { WizardDraftSerializer.decode(it) }
+
                 if (entryId != null) {
                     val entry = journalRepository.getEntryById(entryId)
                     if (entry != null && entry.structuredData.isNotBlank()) {
@@ -84,24 +93,52 @@ class ThoughtJournalViewModel @Inject constructor(
 
                         _uiState.update {
                             it.copy(
-                                situation = data.situation,
-                                automaticThoughts = data.automaticThoughts,
-                                evidenceFor = data.evidenceFor,
-                                evidenceAgainst = data.evidenceAgainst,
-                                alternativeThought = data.alternativeThought,
-                                beliefBefore = data.beliefBefore,
-                                beliefAfter = data.beliefAfter,
-                                emotionsBefore = emotionsBefore,
-                                emotionsAfter = emotionsAfter,
-                                selectedTraps = trapSet,
-                                moodBefore = data.moodBefore.coerceIn(1, 10),
-                                moodAfter = data.moodAfter.coerceIn(1, 10),
-                                entryDate = entry.entryDate,
-                                isLoading = false
+                                situation = draft?.situation?.ifBlank { data.situation } ?: data.situation,
+                                automaticThoughts = draft?.automaticThoughts?.ifBlank { data.automaticThoughts } ?: data.automaticThoughts,
+                                evidenceFor = draft?.evidenceFor?.ifBlank { data.evidenceFor } ?: data.evidenceFor,
+                                evidenceAgainst = draft?.evidenceAgainst?.ifBlank { data.evidenceAgainst } ?: data.evidenceAgainst,
+                                alternativeThought = draft?.alternativeThought?.ifBlank { data.alternativeThought } ?: data.alternativeThought,
+                                beliefBefore = draft?.beliefBefore ?: data.beliefBefore,
+                                beliefAfter = draft?.beliefAfter ?: data.beliefAfter,
+                                emotionsBefore = draft?.emotionsBefore?.takeIf { it.isNotEmpty() } ?: emotionsBefore,
+                                emotionsAfter = draft?.emotionsAfter?.takeIf { it.isNotEmpty() } ?: emotionsAfter,
+                                selectedTraps = draft?.selectedTraps?.takeIf { it.isNotEmpty() }
+                                    ?.mapNotNull { name -> ThinkingTrap.entries.find { it.name == name } }
+                                    ?.toSet()
+                                    ?: trapSet,
+                                moodBefore = (draft?.moodBefore ?: data.moodBefore).coerceIn(1, 10),
+                                moodAfter = (draft?.moodAfter ?: data.moodAfter).coerceIn(1, 10),
+                                entryDate = if (draft != null && draft.entryDate > 0L) draft.entryDate else entry.entryDate,
+                                currentStep = draft?.currentStep ?: 0,
+                                isLoading = false,
+                                wasDraftRestored = draft != null
                             )
                         }
                     } else {
                         _uiState.update { it.copy(isLoading = false) }
+                    }
+                } else if (draft != null) {
+                    _uiState.update {
+                        it.copy(
+                            situation = draft.situation,
+                            automaticThoughts = draft.automaticThoughts,
+                            evidenceFor = draft.evidenceFor,
+                            evidenceAgainst = draft.evidenceAgainst,
+                            alternativeThought = draft.alternativeThought,
+                            beliefBefore = draft.beliefBefore,
+                            beliefAfter = draft.beliefAfter,
+                            emotionsBefore = draft.emotionsBefore,
+                            emotionsAfter = draft.emotionsAfter,
+                            selectedTraps = draft.selectedTraps
+                                .mapNotNull { name -> ThinkingTrap.entries.find { it.name == name } }
+                                .toSet(),
+                            moodBefore = draft.moodBefore.coerceIn(1, 10),
+                            moodAfter = draft.moodAfter.coerceIn(1, 10),
+                            entryDate = if (draft.entryDate > 0L) draft.entryDate else it.entryDate,
+                            currentStep = draft.currentStep,
+                            isLoading = false,
+                            wasDraftRestored = true
+                        )
                     }
                 } else {
                     _uiState.update { it.copy(isLoading = false) }
@@ -112,6 +149,37 @@ class ThoughtJournalViewModel @Inject constructor(
                 }
             }
         }
+    }
+
+    private fun persistDraft() {
+        val state = _uiState.value
+        // Skip writing a draft for a totally empty wizard.
+        if (state.situation.isBlank() &&
+            state.automaticThoughts.isBlank() &&
+            state.evidenceFor.isBlank() &&
+            state.evidenceAgainst.isBlank() &&
+            state.alternativeThought.isBlank() &&
+            state.emotionsBefore.isEmpty() &&
+            state.emotionsAfter.isEmpty() &&
+            state.selectedTraps.isEmpty()
+        ) return
+        val draft = ThoughtWizardDraft(
+            situation = state.situation,
+            automaticThoughts = state.automaticThoughts,
+            evidenceFor = state.evidenceFor,
+            evidenceAgainst = state.evidenceAgainst,
+            alternativeThought = state.alternativeThought,
+            beliefBefore = state.beliefBefore,
+            beliefAfter = state.beliefAfter,
+            moodBefore = state.moodBefore,
+            moodAfter = state.moodAfter,
+            emotionsBefore = state.emotionsBefore,
+            emotionsAfter = state.emotionsAfter,
+            selectedTraps = state.selectedTraps.map { it.name },
+            entryDate = state.entryDate,
+            currentStep = state.currentStep
+        )
+        draftStore.save(draftKey, WizardDraftSerializer.encode(draft))
     }
 
     fun nextStep() {
@@ -130,6 +198,7 @@ class ThoughtJournalViewModel @Inject constructor(
                 }
             } else state
         }
+        persistDraft()
     }
 
     fun prevStep() {
@@ -137,10 +206,12 @@ class ThoughtJournalViewModel @Inject constructor(
             if (state.currentStep > 0) state.copy(currentStep = state.currentStep - 1)
             else state
         }
+        persistDraft()
     }
 
     fun onSituationChange(text: String) {
         _uiState.update { it.copy(situation = text) }
+        persistDraft()
     }
 
     fun onDateChange(dateMillis: Long) {
@@ -158,6 +229,7 @@ class ThoughtJournalViewModel @Inject constructor(
         )
         currentCal.set(java.util.Calendar.MILLISECOND, 0)
         _uiState.update { it.copy(entryDate = currentCal.timeInMillis) }
+        persistDraft()
     }
 
     fun onTimeChange(hour: Int, minute: Int) {
@@ -168,50 +240,62 @@ class ThoughtJournalViewModel @Inject constructor(
         cal.set(java.util.Calendar.SECOND, 0)
         cal.set(java.util.Calendar.MILLISECOND, 0)
         _uiState.update { it.copy(entryDate = cal.timeInMillis) }
+        persistDraft()
     }
 
     fun onEmotionsBeforeChange(emotions: List<EmotionRating>) {
         _uiState.update { it.copy(emotionsBefore = emotions) }
+        persistDraft()
     }
 
     fun onMoodBeforeChange(mood: Int) {
         _uiState.update { it.copy(moodBefore = mood) }
+        persistDraft()
     }
 
     fun onAutomaticThoughtsChange(text: String) {
         _uiState.update { it.copy(automaticThoughts = text) }
+        persistDraft()
     }
 
     fun onBeliefBeforeChange(value: Int) {
         _uiState.update { it.copy(beliefBefore = value) }
+        persistDraft()
     }
 
     fun onEvidenceForChange(text: String) {
         _uiState.update { it.copy(evidenceFor = text) }
+        persistDraft()
     }
 
     fun onEvidenceAgainstChange(text: String) {
         _uiState.update { it.copy(evidenceAgainst = text) }
+        persistDraft()
     }
 
     fun onAlternativeThoughtChange(text: String) {
         _uiState.update { it.copy(alternativeThought = text) }
+        persistDraft()
     }
 
     fun onTrapsChange(traps: Set<ThinkingTrap>) {
         _uiState.update { it.copy(selectedTraps = traps) }
+        persistDraft()
     }
 
     fun onBeliefAfterChange(value: Int) {
         _uiState.update { it.copy(beliefAfter = value) }
+        persistDraft()
     }
 
     fun onEmotionsAfterChange(emotions: List<EmotionRating>) {
         _uiState.update { it.copy(emotionsAfter = emotions) }
+        persistDraft()
     }
 
     fun onMoodAfterChange(mood: Int) {
         _uiState.update { it.copy(moodAfter = mood) }
+        persistDraft()
     }
 
     fun saveEntry() {
@@ -271,6 +355,7 @@ class ThoughtJournalViewModel @Inject constructor(
                 _uiState.update {
                     it.copy(entryId = actualId, isSaving = false, isSaved = true)
                 }
+                draftStore.clear(draftKey)
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(isSaving = false, errorMessage = "Failed to save: ${e.message}")
@@ -281,5 +366,19 @@ class ThoughtJournalViewModel @Inject constructor(
 
     fun clearError() {
         _uiState.update { it.copy(errorMessage = null) }
+    }
+
+    fun acknowledgeDraftRestored() {
+        _uiState.update { it.copy(wasDraftRestored = false) }
+    }
+
+    fun discardDraft() {
+        draftStore.clear(draftKey)
+        if (entryId == null) {
+            _uiState.value = ThoughtJournalUiState(entryId = null, isLoading = false)
+        } else {
+            _uiState.update { it.copy(isLoading = true, wasDraftRestored = false) }
+            loadEntry(skipDraft = true)
+        }
     }
 }

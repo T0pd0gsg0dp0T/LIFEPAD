@@ -31,11 +31,13 @@ import androidx.compose.material.icons.filled.SelfImprovement
 import androidx.compose.material.icons.filled.SentimentSatisfied
 import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material.icons.outlined.LocalFireDepartment
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.TopAppBar
@@ -150,31 +152,39 @@ fun JournalListScreen(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                // Quick action cards
+                // Quick action cards — "New Entry" is intentionally first and full-width.
+                // Use this when there's nothing wrong or right, you just want to record.
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    QuickActionCard(
+                        title = "Free write",
+                        icon = Icons.Default.Edit,
+                        onClick = { onCreateEntry("free") },
+                        tag = "journal_quick_free",
+                        modifier = Modifier.fillMaxWidth()
+                    )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         QuickActionCard(
-                            title = "Thought\nRecord",
+                            title = "Reframe",
                             icon = Icons.Default.Psychology,
                             onClick = { onNavigateToThoughtJournal(null) },
                             tag = "journal_quick_thought",
                             modifier = Modifier.weight(1f)
                         )
                         QuickActionCard(
-                            title = "Exposure\nLog",
+                            title = "Exposure",
                             icon = Icons.Default.Shield,
                             onClick = { onNavigateToExposureJournal(null) },
                             tag = "journal_quick_exposure",
                             modifier = Modifier.weight(1f)
                         )
                         QuickActionCard(
-                            title = "Daily\nReflection",
+                            title = "Reflection",
                             icon = Icons.Default.WbSunny,
                             onClick = { onCreateEntry("reflection") },
                             tag = "journal_quick_reflection",
@@ -200,18 +210,6 @@ fun JournalListScreen(
                             modifier = Modifier.weight(1f)
                         )
                         QuickActionCard(
-                            title = "Food\nJournal",
-                            icon = Icons.Default.Restaurant,
-                            onClick = { onCreateEntry("food") },
-                            tag = "journal_quick_food",
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        QuickActionCard(
                             title = "Check-in",
                             icon = Icons.Default.SelfImprovement,
                             onClick = { onCreateEntry("check_in") },
@@ -219,10 +217,10 @@ fun JournalListScreen(
                             modifier = Modifier.weight(1f)
                         )
                         QuickActionCard(
-                            title = "Free\nWriting",
-                            icon = Icons.Default.Edit,
-                            onClick = { onCreateEntry("free") },
-                            tag = "journal_quick_free",
+                            title = "Food",
+                            icon = Icons.Default.Restaurant,
+                            onClick = { onCreateEntry("food") },
+                            tag = "journal_quick_food",
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -318,12 +316,13 @@ private fun QuickActionCard(
                 tint = JournalPrimary,
                 modifier = Modifier.size(24.dp)
             )
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = title,
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelLarge,
                 color = JournalPrimary,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                maxLines = 2
             )
         }
     }
@@ -338,6 +337,24 @@ private fun JournalEntryItem(
     onDelete: () -> Unit
 ) {
     var showMenu by remember { mutableStateOf(false) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text("Delete this entry?") },
+            text = { Text("A recoverable snapshot is saved to the trash folder for 30 days.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showDeleteConfirm = false
+                    onDelete()
+                }) { Text("Delete") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) { Text("Cancel") }
+            }
+        )
+    }
 
     Card(
         modifier = Modifier
@@ -403,7 +420,7 @@ private fun JournalEntryItem(
             text = { Text("Delete") },
             onClick = {
                 showMenu = false
-                onDelete()
+                showDeleteConfirm = true
             }
         )
     }
@@ -422,7 +439,7 @@ private fun formatDate(timestamp: Long): String {
 }
 
 private fun formatTemplateLabel(template: String): String = when (template) {
-    "thought_record" -> "Thought Record"
+    "thought_record" -> "Reframe"
     "exposure" -> "Exposure Log"
     "reflection" -> "Daily Reflection"
     "check_in" -> "Check-in"

@@ -1,5 +1,8 @@
 package com.lifepad.app.domain.cbt
 
+import kotlinx.serialization.Serializable
+
+@Serializable
 data class EmotionRating(
     val name: String,
     val intensity: Int // 0-100

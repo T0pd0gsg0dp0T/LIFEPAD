@@ -7,7 +7,12 @@ import com.lifepad.app.data.local.entity.ItemType
 import com.lifepad.app.data.local.entity.NoteEntity
 import com.lifepad.app.domain.parser.HashtagParser
 import com.lifepad.app.domain.parser.WikilinkParser
+import com.lifepad.app.util.TrashStore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -15,7 +20,8 @@ import javax.inject.Singleton
 class NoteRepository @Inject constructor(
     private val noteDao: NoteDao,
     private val backlinkDao: BacklinkDao,
-    private val hashtagDao: HashtagDao
+    private val hashtagDao: HashtagDao,
+    private val trashStore: TrashStore
 ) {
     fun getAllNotes(): Flow<List<NoteEntity>> = noteDao.getAllNotes()
 
@@ -63,6 +69,29 @@ class NoteRepository @Inject constructor(
     }
 
     suspend fun deleteNote(noteId: Long) {
+        // Safety net: snapshot the note to disk *before* deletion so the user
+        // can recover from accidental taps or buggy code paths.
+        try {
+            val note = noteDao.getNoteById(noteId)
+            if (note != null) {
+                val obj = JsonObject(
+                    mapOf(
+                        "type" to JsonPrimitive("note"),
+                        "id" to JsonPrimitive(note.id),
+                        "title" to JsonPrimitive(note.title),
+                        "content" to JsonPrimitive(note.content),
+                        "folderId" to (note.folderId?.let { JsonPrimitive(it) } ?: JsonNull),
+                        "isPinned" to JsonPrimitive(note.isPinned),
+                        "isChecklist" to JsonPrimitive(note.isChecklist),
+                        "createdAt" to JsonPrimitive(note.createdAt),
+                        "updatedAt" to JsonPrimitive(note.updatedAt)
+                    )
+                )
+                trashStore.snapshot("note", note.id, Json.encodeToString(JsonObject.serializer(), obj))
+            }
+        } catch (_: Exception) {
+            // snapshot is best-effort — never block the user's delete on it
+        }
         // Hashtag usages and backlinks are cascade-deleted via foreign keys
         noteDao.deleteById(noteId)
     }

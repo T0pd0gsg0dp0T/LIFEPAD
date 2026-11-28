@@ -13,20 +13,23 @@ import com.lifepad.app.data.repository.HashtagRepository
 import com.lifepad.app.data.repository.JournalRepository
 import com.lifepad.app.data.repository.NoteRepository
 import com.lifepad.app.data.repository.ReminderRepository
+import com.lifepad.app.di.AppScope
 import com.lifepad.app.domain.cbt.EmotionRating
+import com.lifepad.app.domain.cbt.JournalEditorDraft
+import com.lifepad.app.domain.cbt.WizardDraftSerializer
 import com.lifepad.app.domain.parser.WikilinkParser
+import com.lifepad.app.util.DraftStore
 import com.lifepad.app.util.FileStorageManager
 import com.lifepad.app.util.MarkdownImageInserter
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 data class JournalEditorUiState(
@@ -50,6 +53,7 @@ data class JournalEditorUiState(
     val reminders: List<ReminderEntity> = emptyList(),
     val emotionsBefore: List<EmotionRating> = emptyList(),
     val emotionsAfter: List<EmotionRating> = emptyList(),
+    val wasDraftRestored: Boolean = false,
     val errorMessage: String? = null,
     val attachments: List<AttachmentEntity> = emptyList()
 )
@@ -61,7 +65,9 @@ class JournalEditorViewModel @Inject constructor(
     private val noteRepository: NoteRepository,
     private val hashtagRepository: HashtagRepository,
     private val reminderRepository: ReminderRepository,
-    private val fileStorageManager: FileStorageManager
+    private val fileStorageManager: FileStorageManager,
+    private val draftStore: DraftStore,
+    @AppScope private val appScope: CoroutineScope
 ) : ViewModel() {
 
     private val entryId: Long? = savedStateHandle.get<Long>("entryId")?.takeIf { it != 0L }
@@ -71,6 +77,8 @@ class JournalEditorViewModel @Inject constructor(
     val uiState: StateFlow<JournalEditorUiState> = _uiState.asStateFlow()
 
     private var autoSaveJob: Job? = null
+    private var hasUnsavedChanges: Boolean = false
+    private val draftKey: String = DraftStore.keyJournalEditor(entryId)
 
     init {
         if (entryId == null) {
@@ -84,28 +92,62 @@ class JournalEditorViewModel @Inject constructor(
         loadEntry()
     }
 
-    private fun loadEntry() {
+    private fun loadEntry(skipDraft: Boolean = false) {
         viewModelScope.launch {
             try {
+                val draftJson = if (skipDraft) null else draftStore.load(draftKey)
+                val draft: JournalEditorDraft? = draftJson?.let { WizardDraftSerializer.decode(it) }
+
                 if (entryId != null) {
                     val entry = journalRepository.getEntryById(entryId)
                     if (entry != null) {
+                        val content = draft?.content?.takeIf { it.isNotBlank() } ?: entry.content
+                        val mood = draft?.mood ?: entry.mood
+                        val template = draft?.template?.takeIf { it.isNotBlank() } ?: entry.template
+                        val entryDate = if (draft != null && draft.entryDate > 0L) draft.entryDate else entry.entryDate
+                        val isPinned = draft?.isPinned ?: entry.isPinned
                         _uiState.update {
                             it.copy(
-                                content = entry.content,
-                                mood = entry.mood,
-                                template = entry.template,
-                                entryDate = entry.entryDate,
-                                isPinned = entry.isPinned,
-                                isLoading = false
+                                content = content,
+                                mood = mood,
+                                template = template,
+                                entryDate = entryDate,
+                                isPinned = isPinned,
+                                emotionsBefore = draft?.emotionsBefore ?: it.emotionsBefore,
+                                emotionsAfter = draft?.emotionsAfter ?: it.emotionsAfter,
+                                isLoading = false,
+                                wasDraftRestored = draft != null
                             )
                         }
-                        refreshLinkedNotes(entry.content)
+                        if (draft != null) {
+                            hasUnsavedChanges = true
+                            scheduleAutoSave()
+                        }
+                        refreshLinkedNotes(content)
                     } else {
                         _uiState.update { it.copy(isLoading = false) }
                     }
                 } else {
-                    _uiState.update { it.copy(isLoading = false) }
+                    if (draft != null) {
+                        _uiState.update {
+                            it.copy(
+                                content = draft.content,
+                                mood = draft.mood,
+                                template = draft.template,
+                                entryDate = if (draft.entryDate > 0L) draft.entryDate else it.entryDate,
+                                isPinned = draft.isPinned,
+                                emotionsBefore = draft.emotionsBefore,
+                                emotionsAfter = draft.emotionsAfter,
+                                isLoading = false,
+                                wasDraftRestored = true
+                            )
+                        }
+                        hasUnsavedChanges = true
+                        scheduleAutoSave()
+                        refreshLinkedNotes(draft.content)
+                    } else {
+                        _uiState.update { it.copy(isLoading = false) }
+                    }
                 }
             } catch (e: Exception) {
                 _uiState.update {
@@ -432,11 +474,35 @@ What will I do next?"""
     }
 
     private fun scheduleAutoSave() {
+        hasUnsavedChanges = true
+        persistDraft()
         autoSaveJob?.cancel()
-        autoSaveJob = viewModelScope.launch {
-            delay(500)
-            saveEntry()
+        // For a brand-new "Just write" entry we deliberately do NOT commit to the
+        // DB on every keystroke. The on-disk draft is the source of truth until
+        // the user navigates away — that way the next tap on "New Entry" can
+        // restore the in-progress text instead of starting blank. For existing
+        // entries, keep the 300ms debounced auto-save so edits never get lost.
+        if (_uiState.value.entryId != null) {
+            autoSaveJob = viewModelScope.launch {
+                delay(300)
+                saveEntry()
+            }
         }
+    }
+
+    private fun persistDraft() {
+        val state = _uiState.value
+        if (state.content.isBlank() && state.emotionsBefore.isEmpty() && state.emotionsAfter.isEmpty()) return
+        val draft = JournalEditorDraft(
+            content = state.content,
+            mood = state.mood,
+            template = state.template,
+            entryDate = state.entryDate,
+            isPinned = state.isPinned,
+            emotionsBefore = state.emotionsBefore,
+            emotionsAfter = state.emotionsAfter
+        )
+        draftStore.save(draftKey, WizardDraftSerializer.encode(draft))
     }
 
     suspend fun saveEntry(): Long? {
@@ -467,6 +533,8 @@ What will I do next?"""
                     isSaving = false
                 )
             }
+            hasUnsavedChanges = false
+            draftStore.clear(draftKey)
             actualId
         } catch (e: Exception) {
             _uiState.update {
@@ -528,13 +596,47 @@ What will I do next?"""
         _uiState.update { it.copy(errorMessage = null) }
     }
 
+    fun acknowledgeDraftRestored() {
+        _uiState.update { it.copy(wasDraftRestored = false) }
+    }
+
+    /**
+     * Throws away the restored draft. For a brand-new entry, this resets editor
+     * state and deletes any row the auto-save may have already created. For an
+     * existing entry, the draft was merged with DB content and may have been
+     * auto-saved already; we reload from DB on a best-effort basis.
+     */
+    fun discardDraft() {
+        autoSaveJob?.cancel()
+        draftStore.clear(draftKey)
+        hasUnsavedChanges = false
+        if (entryId == null) {
+            val justCreatedId = _uiState.value.entryId
+            if (justCreatedId != null) {
+                viewModelScope.launch {
+                    runCatching { journalRepository.deleteEntry(justCreatedId) }
+                }
+            }
+            _uiState.value = JournalEditorUiState(
+                entryId = null,
+                template = initialTemplate,
+                content = if (initialTemplate != "free") getTemplatePrompt(initialTemplate) else "",
+                isLoading = false
+            )
+        } else {
+            _uiState.update { it.copy(isLoading = true, wasDraftRestored = false) }
+            loadEntry(skipDraft = true)
+        }
+    }
+
     override fun onCleared() {
         super.onCleared()
-        // Flush any pending auto-save when navigating away.
-        // NonCancellable lets the save finish even after viewModelScope is cancelled.
-        if (autoSaveJob?.isActive == true) {
+        // viewModelScope is already cancelled in onCleared, so any save launched
+        // there would silently never run. Use the long-lived app scope instead.
+        if (autoSaveJob?.isActive == true || hasUnsavedChanges) {
             autoSaveJob?.cancel()
-            viewModelScope.launch(NonCancellable) {
+            persistDraft()
+            appScope.launch {
                 saveEntry()
             }
         }

@@ -35,10 +35,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import java.text.SimpleDateFormat
+import com.lifepad.app.util.DateFormatUtil
 import java.util.Calendar
-import java.util.Date
-import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -48,7 +46,6 @@ fun ExportScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    val dateFormat = SimpleDateFormat("MMM d, yyyy", Locale.getDefault())
 
     Scaffold(
         topBar = {
@@ -136,7 +133,7 @@ fun ExportScreen(
                             },
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text("From: ${dateFormat.format(Date(uiState.startDate))}")
+                            Text("From: ${DateFormatUtil.formatDate(uiState.startDate)}")
                         }
                         OutlinedButton(
                             onClick = {
@@ -146,7 +143,7 @@ fun ExportScreen(
                             },
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text("To: ${dateFormat.format(Date(uiState.endDate))}")
+                            Text("To: ${DateFormatUtil.formatDate(uiState.endDate)}")
                         }
                     }
                     Spacer(modifier = Modifier.height(8.dp))

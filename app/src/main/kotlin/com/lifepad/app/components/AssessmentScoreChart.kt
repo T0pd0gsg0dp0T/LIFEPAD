@@ -14,9 +14,7 @@ import com.github.mikephil.charting.data.LineData
 import com.github.mikephil.charting.data.LineDataSet
 import com.github.mikephil.charting.formatter.IndexAxisValueFormatter
 import com.lifepad.app.data.local.entity.AssessmentEntity
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import com.lifepad.app.util.DateFormatUtil
 
 @Composable
 fun AssessmentScoreChart(
@@ -25,8 +23,6 @@ fun AssessmentScoreChart(
     modifier: Modifier = Modifier,
     chartColor: Int = 0xFFBB86FC.toInt()
 ) {
-    val dateFormat = SimpleDateFormat("M/d", Locale.getDefault())
-
     AndroidView(
         modifier = modifier
             .fillMaxWidth()
@@ -67,7 +63,7 @@ fun AssessmentScoreChart(
             val entries = data.mapIndexed { index, entity ->
                 Entry(index.toFloat(), entity.score.toFloat())
             }
-            val labels = data.map { dateFormat.format(Date(it.date)) }
+            val labels = data.map { DateFormatUtil.formatMonthDay(it.date) }
 
             val dataSet = LineDataSet(entries, "Score").apply {
                 mode = LineDataSet.Mode.CUBIC_BEZIER

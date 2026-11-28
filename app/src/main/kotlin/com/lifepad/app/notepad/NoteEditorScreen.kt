@@ -88,15 +88,15 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lifepad.app.components.ChecklistItemRow
+import com.lifepad.app.components.DraftRestoredSnackbarEffect
 import com.lifepad.app.components.HashtagChip
 import com.lifepad.app.components.InteractiveMarkdownText
+import com.lifepad.app.components.PlaceholderText
 import com.lifepad.app.components.TimePickerDialog
 import com.lifepad.app.data.local.entity.JournalEntryEntity
 import com.lifepad.app.data.local.entity.NoteEntity
+import com.lifepad.app.util.DateFormatUtil
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import kotlinx.coroutines.launch
 import coil.compose.rememberAsyncImagePainter
 import coil.request.ImageRequest
@@ -181,6 +181,14 @@ fun NoteEditorScreen(
             viewModel.clearError()
         }
     }
+
+    DraftRestoredSnackbarEffect(
+        wasDraftRestored = uiState.wasDraftRestored,
+        snackbarHostState = snackbarHostState,
+        onDiscard = viewModel::discardDraft,
+        onAcknowledge = viewModel::acknowledgeDraftRestored,
+        message = "Restored unsaved changes from your last session"
+    )
 
     BackHandler {
         scope.launch {
@@ -448,7 +456,7 @@ fun NoteEditorScreen(
                                 .fillMaxSize()
                                 .padding(16.dp)
                                 .testTag("note_content_input"),
-                            placeholder = { Text("Start writing... Use #hashtags and [[wikilinks]]") },
+                            placeholder = { PlaceholderText("Start writing. Use #hashtags and [[wikilinks]] to connect ideas.") },
                             colors = TextFieldDefaults.colors(
                                 focusedContainerColor = MaterialTheme.colorScheme.surface,
                                 unfocusedContainerColor = MaterialTheme.colorScheme.surface,
@@ -690,14 +698,13 @@ fun NoteEditorScreen(
     }
 
     if (showTimestampDialog) {
-        val formatter = SimpleDateFormat("MMM d, yyyy 'at' h:mm a", Locale.getDefault())
         AlertDialog(
             onDismissRequest = { showTimestampDialog = false },
             title = { Text("Timestamps") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Created: ${formatter.format(Date(uiState.createdAt))}")
-                    Text("Updated: ${formatter.format(Date(uiState.updatedAt))}")
+                    Text("Created: ${DateFormatUtil.formatDateTime(uiState.createdAt)}")
+                    Text("Updated: ${DateFormatUtil.formatDateTime(uiState.updatedAt)}")
                 }
             },
             confirmButton = {

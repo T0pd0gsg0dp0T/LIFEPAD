@@ -194,7 +194,18 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             val result = backupManager.restoreFullBackup(source)
             restoreResult.value = if (result.isSuccess) {
-                RestoreResult(success = true, message = "Restore completed. Please restart the app.")
+                val needsRecovery = result.getOrNull() ?: false
+                if (needsRecovery) {
+                    RestoreResult(
+                        success = true,
+                        message = "Restore completed. Please enter your PIN to recover the encryption key."
+                    )
+                } else {
+                    RestoreResult(
+                        success = true,
+                        message = "Restore completed. Please restart the app."
+                    )
+                }
             } else {
                 RestoreResult(
                     success = false,

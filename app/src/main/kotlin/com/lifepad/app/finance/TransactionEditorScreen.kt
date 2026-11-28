@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Schedule
 import com.lifepad.app.components.TimePickerDialog
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -44,6 +45,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -63,8 +66,10 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.lifepad.app.components.DraftRestoredSnackbarEffect
 import com.lifepad.app.components.HashtagChip
 import com.lifepad.app.components.MoodIndicator
+import com.lifepad.app.components.PlaceholderText
 import com.lifepad.app.data.local.entity.TransactionType
 import com.lifepad.app.data.local.entity.CategoryType
 import com.lifepad.app.components.CategoryIcon
@@ -86,14 +91,50 @@ fun TransactionEditorScreen(
     val categories by viewModel.categories.collectAsStateWithLifecycle()
     val bottomSheetState = rememberModalBottomSheetState()
     val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
     var showDatePicker by remember { mutableStateOf(false) }
     var showTimePicker by remember { mutableStateOf(false) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+
+    androidx.compose.runtime.LaunchedEffect(uiState.errorMessage) {
+        uiState.errorMessage?.let {
+            snackbarHostState.showSnackbar(it)
+            viewModel.clearError()
+        }
+    }
+
+    DraftRestoredSnackbarEffect(
+        wasDraftRestored = uiState.wasDraftRestored,
+        snackbarHostState = snackbarHostState,
+        onDiscard = viewModel::discardDraft,
+        onAcknowledge = viewModel::acknowledgeDraftRestored,
+        message = "Restored unsaved changes from your last session"
+    )
+
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text("Delete this transaction?") },
+            text = { Text("A recoverable snapshot is saved to the trash folder for 30 days.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showDeleteConfirm = false
+                    viewModel.deleteTransaction()
+                    onNavigateBack()
+                }) { Text("Delete") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) { Text("Cancel") }
+            }
+        )
+    }
 
     val selectedCategory = categories.find { it.id == uiState.categoryId }
     val expectedType = if (uiState.type == TransactionType.INCOME) CategoryType.INCOME else CategoryType.EXPENSE
     val filteredCategories = categories.filter { it.type == expectedType && !it.isArchived }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = {
@@ -109,10 +150,7 @@ fun TransactionEditorScreen(
                 },
                 actions = {
                     if (uiState.transactionId != null) {
-                        IconButton(onClick = {
-                            viewModel.deleteTransaction()
-                            onNavigateBack()
-                        }) {
+                        IconButton(onClick = { showDeleteConfirm = true }) {
                             Icon(Icons.Default.Delete, contentDescription = "Delete")
                         }
                     }
@@ -226,7 +264,7 @@ fun TransactionEditorScreen(
                         value = uiState.description,
                         onValueChange = viewModel::onDescriptionChange,
                         label = { Text("Description") },
-                        placeholder = { Text("Add description, use #hashtags") },
+                        placeholder = { PlaceholderText("Add a description. Use #hashtags to tag spending.") },
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("transaction_description_input"),

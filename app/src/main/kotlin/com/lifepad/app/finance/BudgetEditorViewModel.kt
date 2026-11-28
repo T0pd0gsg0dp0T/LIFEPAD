@@ -94,8 +94,10 @@ class BudgetEditorViewModel @Inject constructor(
     }
 
     fun onLimitAmountChange(amount: String) {
-        if (amount.isEmpty() || amount.matches(Regex("^\\d*\\.?\\d*$"))) {
-            _uiState.update { it.copy(limitAmount = amount) }
+        // Accept both . and , as decimal separator
+        val normalized = amount.replace(',', '.')
+        if (normalized.isEmpty() || normalized.matches(Regex("^\\d*\\.?\\d*$"))) {
+            _uiState.update { it.copy(limitAmount = normalized) }
         }
     }
 
@@ -109,7 +111,9 @@ class BudgetEditorViewModel @Inject constructor(
             _uiState.update { it.copy(errorMessage = "Please select a category") }
             return null
         }
-        val amount = state.limitAmount.toDoubleOrNull()
+        // Accept both . and , as decimal separator
+        val normalizedAmount = state.limitAmount.replace(',', '.')
+        val amount = normalizedAmount.toDoubleOrNull()
         if (amount == null || amount <= 0) {
             _uiState.update { it.copy(errorMessage = "Please enter a valid amount") }
             return null

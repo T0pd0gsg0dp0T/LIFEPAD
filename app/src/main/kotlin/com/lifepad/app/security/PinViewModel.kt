@@ -160,6 +160,13 @@ class PinViewModel @Inject constructor(
         }
     }
 
+    /** Recovers the database passphrase from PIN-encrypted backup. Call after PIN verified in recovery mode. */
+    fun recoverPassphrase(): Boolean {
+        val state = _uiState.value
+        if (state.pin.length < 4) return false
+        return securityManager.recoverPassphraseFromPin(state.pin)
+    }
+
     fun onSkipSetup() {
         // Skip is session-only — the setup dialog will reappear on next launch
         // until the user actually creates a PIN.

@@ -56,6 +56,8 @@ import com.lifepad.app.components.ReminderDialog
 import com.lifepad.app.components.RepeatOption
 import com.lifepad.app.security.PinLockScreen
 import com.lifepad.app.security.PinSetupScreen
+import com.lifepad.app.security.PinViewModel
+import com.lifepad.app.util.DateFormatUtil
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -63,7 +65,8 @@ import java.util.Locale
 private enum class SettingsStage {
     DEFAULT,
     VERIFY,
-    SETUP
+    SETUP,
+    RECOVER_PASSPHRASE
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -117,11 +120,16 @@ fun SettingsScreen(
             snackbarHostState.showSnackbar(it.message)
             if (it.success) {
                 kotlinx.coroutines.delay(600)
-                val intent = Intent(context, MainActivity::class.java).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                if (it.message.contains("recover the encryption key")) {
+                    // Need to recover passphrase from PIN — navigate to PIN unlock
+                    stage = SettingsStage.RECOVER_PASSPHRASE
+                } else {
+                    val intent = Intent(context, MainActivity::class.java).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                    }
+                    context.startActivity(intent)
+                    Process.killProcess(Process.myPid())
                 }
-                context.startActivity(intent)
-                Process.killProcess(Process.myPid())
             }
             viewModel.clearRestoreResult()
         }
@@ -416,6 +424,33 @@ fun SettingsScreen(
                 onCancel = { stage = SettingsStage.DEFAULT }
             )
         }
+        SettingsStage.RECOVER_PASSPHRASE -> {
+            val pinViewModel: PinViewModel = hiltViewModel()
+            var recoveryFailed by remember { mutableStateOf(false) }
+            PinLockScreen(
+                onUnlocked = {
+                    // PIN verified, now recover the passphrase
+                    if (pinViewModel.recoverPassphrase()) {
+                        val intent = Intent(context, MainActivity::class.java).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                        }
+                        context.startActivity(intent)
+                        Process.killProcess(Process.myPid())
+                    } else {
+                        // Recovery failed (wrong PIN or corrupted backup)
+                        recoveryFailed = true
+                    }
+                },
+                showCancel = true,
+                onCancel = { stage = SettingsStage.DEFAULT }
+            )
+            LaunchedEffect(recoveryFailed) {
+                if (recoveryFailed) {
+                    snackbarHostState.showSnackbar("Passphrase recovery failed. Please try again.")
+                    recoveryFailed = false
+                }
+            }
+        }
     }
 
     if (showFinancePicker) {
@@ -606,7 +641,7 @@ private fun ReminderRow(
 
 private fun formatReminderValue(reminder: com.lifepad.app.data.local.entity.ReminderEntity?): String {
     if (reminder == null) return "Not set"
-    val time = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(reminder.triggerTime))
+    val time = DateFormatUtil.formatTime(reminder.triggerTime)
     val repeat = when (repeatOptionForInterval(reminder.repeatInterval)) {
         RepeatOption.DAILY -> "Daily"
         RepeatOption.WEEKLY -> "Weekly"

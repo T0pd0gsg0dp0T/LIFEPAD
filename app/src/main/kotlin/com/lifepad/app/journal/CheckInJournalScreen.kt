@@ -47,14 +47,17 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import com.lifepad.app.util.DateFormatUtil
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.lifepad.app.components.DraftRestoredSnackbarEffect
 import com.lifepad.app.components.GuidedStepHeader
 import com.lifepad.app.components.MoodSelector
+import com.lifepad.app.components.PlaceholderText
 import com.lifepad.app.components.ReminderDialog
 import com.lifepad.app.components.StepperIndicator
 import com.lifepad.app.components.TimePickerDialog
@@ -96,6 +99,13 @@ fun CheckInJournalScreen(
             viewModel.clearError()
         }
     }
+
+    DraftRestoredSnackbarEffect(
+        wasDraftRestored = uiState.wasDraftRestored,
+        snackbarHostState = snackbarHostState,
+        onDiscard = viewModel::discardDraft,
+        onAcknowledge = viewModel::acknowledgeDraftRestored
+    )
 
     LaunchedEffect(currentStep) { scrollState.scrollTo(0) }
 
@@ -178,12 +188,12 @@ fun CheckInJournalScreen(
                     TextButton(onClick = { showDatePicker = true }) {
                         Icon(Icons.Default.CalendarMonth, contentDescription = null)
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text(java.text.SimpleDateFormat("MMM d, yyyy", java.util.Locale.getDefault()).format(java.util.Date(uiState.entryDate)))
+                        Text(DateFormatUtil.formatDate(uiState.entryDate))
                     }
                     TextButton(onClick = { showTimePicker = true }) {
                         Icon(Icons.Default.Schedule, contentDescription = null)
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text(java.text.SimpleDateFormat("h:mm a", java.util.Locale.getDefault()).format(java.util.Date(uiState.entryDate)))
+                        Text(DateFormatUtil.formatTime(uiState.entryDate))
                     }
                 }
 
@@ -243,7 +253,7 @@ fun CheckInJournalScreen(
                                 value = uiState.notes,
                                 onValueChange = viewModel::onNotesChange,
                                 modifier = Modifier.fillMaxWidth().height(140.dp),
-                                placeholder = { Text("e.g., Slept poorly. Big meeting at 2pm.") }
+                                placeholder = { PlaceholderText("e.g., Slept poorly. Big meeting at 2pm.") }
                             )
                         }
                     }

@@ -12,6 +12,9 @@ import com.lifepad.app.data.local.entity.TransactionType
 import com.lifepad.app.data.repository.FinanceRepository
 import com.lifepad.app.data.repository.HashtagRepository
 import com.lifepad.app.data.repository.JournalRepository
+import com.lifepad.app.domain.cbt.TransactionEditorDraft
+import com.lifepad.app.domain.cbt.WizardDraftSerializer
+import com.lifepad.app.util.DraftStore
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -39,6 +42,7 @@ data class TransactionEditorUiState(
     val hashtagSuggestions: List<HashtagEntity> = emptyList(),
     val showHashtagSuggestions: Boolean = false,
     val showCategorySelector: Boolean = false,
+    val wasDraftRestored: Boolean = false,
     val errorMessage: String? = null
 )
 
@@ -47,10 +51,12 @@ class TransactionEditorViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
     private val financeRepository: FinanceRepository,
     private val hashtagRepository: HashtagRepository,
-    private val journalRepository: JournalRepository
+    private val journalRepository: JournalRepository,
+    private val draftStore: DraftStore
 ) : ViewModel() {
 
     private val transactionId: Long? = savedStateHandle.get<Long>("transactionId")?.takeIf { it != 0L }
+    private val draftKey: String = DraftStore.keyTransaction(transactionId)
 
     private val _uiState = MutableStateFlow(TransactionEditorUiState(transactionId = transactionId))
     val uiState: StateFlow<TransactionEditorUiState> = _uiState.asStateFlow()
@@ -66,29 +72,51 @@ class TransactionEditorViewModel @Inject constructor(
         loadTransaction()
     }
 
-    private fun loadTransaction() {
+    private fun loadTransaction(skipDraft: Boolean = false) {
         viewModelScope.launch {
             try {
+                val draft: TransactionEditorDraft? =
+                    if (skipDraft) null
+                    else draftStore.load(draftKey)?.let { WizardDraftSerializer.decode(it) }
+
                 if (transactionId != null) {
                     val transaction = financeRepository.getTransactionById(transactionId)
                     if (transaction != null) {
-                        val linkedEntry = transaction.linkedEntryId?.let {
+                        val linkedEntry = (draft?.linkedEntryId ?: transaction.linkedEntryId)?.let {
                             journalRepository.getEntryById(it)
                         }
                         _uiState.update {
                             it.copy(
-                                amount = transaction.amount.toString(),
-                                description = transaction.description,
-                                type = transaction.type,
-                                categoryId = transaction.categoryId,
-                                transactionDate = transaction.transactionDate,
-                                linkedEntryId = transaction.linkedEntryId,
+                                amount = draft?.amount?.takeIf { it.isNotBlank() } ?: transaction.amount.toString(),
+                                description = draft?.description?.takeIf { it.isNotBlank() } ?: transaction.description,
+                                type = draft?.type
+                                    ?.let { name -> TransactionType.entries.find { it.name == name } }
+                                    ?: transaction.type,
+                                categoryId = draft?.categoryId ?: transaction.categoryId,
+                                transactionDate = if (draft != null && draft.transactionDate > 0L) draft.transactionDate else transaction.transactionDate,
+                                linkedEntryId = draft?.linkedEntryId ?: transaction.linkedEntryId,
                                 linkedEntryPreview = linkedEntry,
-                                isLoading = false
+                                isLoading = false,
+                                wasDraftRestored = draft != null
                             )
                         }
                     } else {
                         _uiState.update { it.copy(isLoading = false) }
+                    }
+                } else if (draft != null) {
+                    val linkedEntry = draft.linkedEntryId?.let { journalRepository.getEntryById(it) }
+                    _uiState.update {
+                        it.copy(
+                            amount = draft.amount,
+                            description = draft.description,
+                            type = TransactionType.entries.find { it.name == draft.type } ?: it.type,
+                            categoryId = draft.categoryId,
+                            transactionDate = if (draft.transactionDate > 0L) draft.transactionDate else it.transactionDate,
+                            linkedEntryId = draft.linkedEntryId,
+                            linkedEntryPreview = linkedEntry,
+                            isLoading = false,
+                            wasDraftRestored = true
+                        )
                     }
                 } else {
                     _uiState.update { it.copy(isLoading = false) }
@@ -113,16 +141,35 @@ class TransactionEditorViewModel @Inject constructor(
         }
     }
 
+    private fun persistDraft() {
+        val s = _uiState.value
+        if (s.amount.isBlank() && s.description.isBlank() &&
+            s.categoryId == null && s.linkedEntryId == null
+        ) return
+        val draft = TransactionEditorDraft(
+            amount = s.amount,
+            description = s.description,
+            type = s.type.name,
+            categoryId = s.categoryId,
+            transactionDate = s.transactionDate,
+            linkedEntryId = s.linkedEntryId
+        )
+        draftStore.save(draftKey, WizardDraftSerializer.encode(draft))
+    }
+
     fun onAmountChange(amount: String) {
-        // Only allow valid decimal numbers
-        if (amount.isEmpty() || amount.matches(Regex("^\\d*\\.?\\d*$"))) {
-            _uiState.update { it.copy(amount = amount) }
+        // Only allow valid decimal numbers (accept both . and , as decimal separator)
+        val normalized = amount.replace(',', '.')
+        if (normalized.isEmpty() || normalized.matches(Regex("^\\d*\\.?\\d*$"))) {
+            _uiState.update { it.copy(amount = normalized) }
+            persistDraft()
         }
     }
 
     fun onDescriptionChange(description: String) {
         _uiState.update { it.copy(description = description) }
         checkForHashtagSuggestions(description)
+        persistDraft()
     }
 
     fun onTypeChange(type: TransactionType) {
@@ -139,6 +186,7 @@ class TransactionEditorViewModel @Inject constructor(
                 categoryId = validCategory?.id
             )
         }
+        persistDraft()
     }
 
     fun onDateChange(dateMillis: Long) {
@@ -156,6 +204,7 @@ class TransactionEditorViewModel @Inject constructor(
         )
         currentCal.set(java.util.Calendar.MILLISECOND, 0)
         _uiState.update { it.copy(transactionDate = currentCal.timeInMillis) }
+        persistDraft()
     }
 
     fun onTimeChange(hour: Int, minute: Int) {
@@ -166,6 +215,7 @@ class TransactionEditorViewModel @Inject constructor(
         cal.set(java.util.Calendar.SECOND, 0)
         cal.set(java.util.Calendar.MILLISECOND, 0)
         _uiState.update { it.copy(transactionDate = cal.timeInMillis) }
+        persistDraft()
     }
 
     fun onCategorySelected(categoryId: Long?) {
@@ -175,6 +225,7 @@ class TransactionEditorViewModel @Inject constructor(
                 showCategorySelector = false
             )
         }
+        persistDraft()
     }
 
     fun toggleCategorySelector() {
@@ -248,6 +299,7 @@ class TransactionEditorViewModel @Inject constructor(
                     showEntryPicker = false
                 )
             }
+            persistDraft()
         }
     }
 
@@ -258,16 +310,18 @@ class TransactionEditorViewModel @Inject constructor(
                 linkedEntryPreview = null
             )
         }
+        persistDraft()
     }
 
     suspend fun saveTransaction(): Long? {
         val state = _uiState.value
         val amountSaveRegex = Regex("^\\d+(\\.\\d{0,2})?$")
-        if (!state.amount.matches(amountSaveRegex)) {
+        val normalizedAmount = state.amount.replace(',', '.')
+        if (!normalizedAmount.matches(amountSaveRegex)) {
             _uiState.update { it.copy(errorMessage = "Invalid amount") }
             return null
         }
-        val amount = state.amount.toDoubleOrNull()
+        val amount = normalizedAmount.toDoubleOrNull()
         if (amount == null) {
             _uiState.update { it.copy(errorMessage = "Invalid amount") }
             return null
@@ -293,6 +347,7 @@ class TransactionEditorViewModel @Inject constructor(
                     isSaving = false
                 )
             }
+            draftStore.clear(draftKey)
             savedId
         } catch (e: Exception) {
             _uiState.update {
@@ -319,5 +374,19 @@ class TransactionEditorViewModel @Inject constructor(
 
     fun clearError() {
         _uiState.update { it.copy(errorMessage = null) }
+    }
+
+    fun acknowledgeDraftRestored() {
+        _uiState.update { it.copy(wasDraftRestored = false) }
+    }
+
+    fun discardDraft() {
+        draftStore.clear(draftKey)
+        if (transactionId == null) {
+            _uiState.value = TransactionEditorUiState(transactionId = null, isLoading = false)
+        } else {
+            _uiState.update { it.copy(isLoading = true, wasDraftRestored = false) }
+            loadTransaction(skipDraft = true)
+        }
     }
 }

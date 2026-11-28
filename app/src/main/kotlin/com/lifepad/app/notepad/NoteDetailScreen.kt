@@ -38,10 +38,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.rememberAsyncImagePainter
 import com.lifepad.app.components.InteractiveMarkdownText
 import com.lifepad.app.domain.parser.ChecklistParser
+import com.lifepad.app.util.DateFormatUtil
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -190,8 +188,7 @@ fun NoteDetailScreen(
 }
 
 private fun formatDate(timestamp: Long): String {
-    val formatter = SimpleDateFormat("MMM d, yyyy 'at' h:mm a", Locale.getDefault())
-    return formatter.format(Date(timestamp))
+    return DateFormatUtil.formatDateTime(timestamp)
 }
 
 private fun extractImagePaths(content: String): Set<String> {

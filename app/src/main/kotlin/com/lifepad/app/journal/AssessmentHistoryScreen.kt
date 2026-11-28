@@ -34,9 +34,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lifepad.app.components.AssessmentScoreChart
 import com.lifepad.app.domain.assessment.AssessmentQuestions
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import com.lifepad.app.util.DateFormatUtil
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -202,7 +200,6 @@ fun AssessmentHistoryScreen(
 private fun AssessmentHistoryItem(
     assessment: com.lifepad.app.data.local.entity.AssessmentEntity
 ) {
-    val dateFormat = SimpleDateFormat("MMM d, yyyy 'at' h:mm a", Locale.getDefault())
     val severity = AssessmentQuestions.getSeverity(assessment.type, assessment.score)
     val maxScore = AssessmentQuestions.getMaxScore(assessment.type)
 
@@ -231,7 +228,7 @@ private fun AssessmentHistoryItem(
                     style = MaterialTheme.typography.bodyMedium
                 )
                 Text(
-                    text = dateFormat.format(Date(assessment.date)),
+                    text = DateFormatUtil.formatDateTime(assessment.date),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

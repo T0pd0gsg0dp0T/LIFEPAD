@@ -1,14 +1,17 @@
 package com.lifepad.app.components
 
 import android.Manifest
+import android.app.Activity
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.app.ActivityCompat
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -38,10 +41,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import java.text.SimpleDateFormat
+import com.lifepad.app.util.DateFormatUtil
 import java.util.Calendar
 import java.util.Date
-import java.util.Locale
 
 enum class RepeatOption(val label: String, val intervalMs: Long) {
     NONE("None", 0),
@@ -70,18 +72,15 @@ fun ReminderDialog(
             } else true
         )
     }
+    // Track whether user has been prompted for permission (to avoid showing "denied" before they answer)
+    var permissionPrompted by remember { mutableStateOf(false) }
+    var showPermissionRationale by remember { mutableStateOf(false) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         notificationPermissionGranted = granted
-    }
-
-    // Request notification permission on Android 13+
-    LaunchedEffect(Unit) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notificationPermissionGranted) {
-            permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-        }
+        permissionPrompted = true
     }
 
     var title by remember { mutableStateOf(initialTitle) }
@@ -102,8 +101,8 @@ fun ReminderDialog(
     var selectedHour by remember { mutableIntStateOf(cal.get(Calendar.HOUR_OF_DAY)) }
     var selectedMinute by remember { mutableIntStateOf(cal.get(Calendar.MINUTE)) }
 
-    val dateFormat = SimpleDateFormat("MMM d, yyyy", Locale.getDefault())
-    val timeFormat = SimpleDateFormat("h:mm a", Locale.getDefault())
+    val dateFormat = { ts: Long -> DateFormatUtil.formatDate(ts) }
+    val timeFormat = { ts: Long -> DateFormatUtil.formatTime(ts) }
 
     fun buildTriggerTime(): Long {
         val c = Calendar.getInstance()
@@ -115,19 +114,61 @@ fun ReminderDialog(
         return c.timeInMillis
     }
 
+    fun requestNotificationPermissionIfNeeded(onPermissionResult: (Boolean) -> Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (!notificationPermissionGranted) {
+                // Check if we should show rationale (user denied before but not "don't ask again")
+                val shouldShowRationale = ActivityCompat.shouldShowRequestPermissionRationale(
+                    context as Activity, Manifest.permission.POST_NOTIFICATIONS
+                )
+                if (shouldShowRationale) {
+                    // Show rationale dialog first, then request
+                    showPermissionRationale = true
+                    return
+                }
+                // Request permission directly
+                permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                // Note: callback will set permissionPrompted and notificationPermissionGranted
+                // We'll handle the result in the next confirm click
+                return
+            }
+        }
+        // Permission already granted or not needed
+        onPermissionResult(true)
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         modifier = Modifier.testTag("reminder_dialog"),
         title = { Text("Set Reminder") },
         text = {
             Column {
-                if (!notificationPermissionGranted) {
+                if (permissionPrompted && !notificationPermissionGranted) {
                     Text(
                         text = "Notification permission denied. Reminders will be saved but won't show notifications.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                         modifier = Modifier.padding(bottom = 8.dp)
                     )
+                }
+                if (showPermissionRationale) {
+                    Text(
+                        text = "Reminders need notification permission to alert you at the scheduled time.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(bottom = 8.dp)
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        TextButton(onClick = {
+                            showPermissionRationale = false
+                            permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        }) { Text("Grant Permission") }
+                        TextButton(onClick = { showPermissionRationale = false }) { Text("Not Now") }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
                 }
                 OutlinedTextField(
                     value = title,
@@ -147,14 +188,14 @@ fun ReminderDialog(
 
                 // Date/Time buttons
                 TextButton(onClick = { showDatePicker = true }) {
-                    Text("Date: ${dateFormat.format(Date(selectedDate))}")
+                    Text("Date: ${dateFormat(selectedDate)}")
                 }
                 TextButton(onClick = { showTimePicker = true }) {
                     val c = Calendar.getInstance().apply {
                         set(Calendar.HOUR_OF_DAY, selectedHour)
                         set(Calendar.MINUTE, selectedMinute)
                     }
-                    Text("Time: ${timeFormat.format(c.time)}")
+                    Text("Time: ${timeFormat(c.timeInMillis)}")
                 }
 
                 Spacer(modifier = Modifier.height(8.dp))
@@ -177,7 +218,11 @@ fun ReminderDialog(
             TextButton(
                 onClick = {
                     if (title.isNotBlank()) {
-                        onConfirm(title, message, buildTriggerTime(), selectedRepeat.intervalMs)
+                        requestNotificationPermissionIfNeeded { permissionOk ->
+                            if (permissionOk) {
+                                onConfirm(title, message, buildTriggerTime(), selectedRepeat.intervalMs)
+                            }
+                        }
                     }
                 },
                 enabled = title.isNotBlank(),

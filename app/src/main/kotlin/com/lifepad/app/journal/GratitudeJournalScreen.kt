@@ -51,8 +51,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.lifepad.app.components.DraftRestoredSnackbarEffect
 import com.lifepad.app.components.GuidedStepHeader
 import com.lifepad.app.components.MoodSelector
+import com.lifepad.app.components.PlaceholderText
 import com.lifepad.app.components.ReminderDialog
 import com.lifepad.app.components.StepperIndicator
 import com.lifepad.app.components.TimePickerDialog
@@ -87,6 +89,13 @@ fun GratitudeJournalScreen(
             viewModel.clearError()
         }
     }
+
+    DraftRestoredSnackbarEffect(
+        wasDraftRestored = uiState.wasDraftRestored,
+        snackbarHostState = snackbarHostState,
+        onDiscard = viewModel::discardDraft,
+        onAcknowledge = viewModel::acknowledgeDraftRestored
+    )
 
     LaunchedEffect(currentStep) {
         scrollState.scrollTo(0)
@@ -205,21 +214,21 @@ fun GratitudeJournalScreen(
                                 onValueChange = viewModel::onItemOneChange,
                                 modifier = Modifier.fillMaxWidth(),
                                 label = { Text("First thing") },
-                                placeholder = { Text("e.g., The hot shower this morning.") }
+                                placeholder = { PlaceholderText("e.g., The hot shower this morning.") }
                             )
                             OutlinedTextField(
                                 value = uiState.itemTwo,
                                 onValueChange = viewModel::onItemTwoChange,
                                 modifier = Modifier.fillMaxWidth(),
                                 label = { Text("Second thing") },
-                                placeholder = { Text("e.g., A funny text from a friend.") }
+                                placeholder = { PlaceholderText("e.g., A funny text from a friend.") }
                             )
                             OutlinedTextField(
                                 value = uiState.itemThree,
                                 onValueChange = viewModel::onItemThreeChange,
                                 modifier = Modifier.fillMaxWidth(),
                                 label = { Text("Third thing") },
-                                placeholder = { Text("e.g., Finishing a hard task at work.") }
+                                placeholder = { PlaceholderText("e.g., Finishing a hard task at work.") }
                             )
                         }
                         1 -> {
@@ -231,13 +240,13 @@ fun GratitudeJournalScreen(
                                 value = uiState.whyItMattered,
                                 onValueChange = viewModel::onWhyItMatteredChange,
                                 modifier = Modifier.fillMaxWidth().height(140.dp),
-                                placeholder = { Text("Why this one stuck with you...") }
+                                placeholder = { PlaceholderText("Why this one stuck with you...") }
                             )
                             OutlinedTextField(
                                 value = uiState.whoHelped,
                                 onValueChange = viewModel::onWhoHelpedChange,
                                 modifier = Modifier.fillMaxWidth(),
-                                placeholder = { Text("Who or what helped make it happen?") }
+                                placeholder = { PlaceholderText("Who or what helped make it happen?") }
                             )
                         }
                         else -> {

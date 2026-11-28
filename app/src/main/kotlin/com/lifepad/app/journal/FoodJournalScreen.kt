@@ -50,8 +50,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.lifepad.app.components.DraftRestoredSnackbarEffect
 import com.lifepad.app.components.GuidedStepHeader
 import com.lifepad.app.components.MoodSelector
+import com.lifepad.app.components.PlaceholderText
 import com.lifepad.app.components.StepperIndicator
 import com.lifepad.app.components.TimePickerDialog
 import kotlin.math.roundToInt
@@ -84,6 +86,13 @@ fun FoodJournalScreen(
             viewModel.clearError()
         }
     }
+
+    DraftRestoredSnackbarEffect(
+        wasDraftRestored = uiState.wasDraftRestored,
+        snackbarHostState = snackbarHostState,
+        onDiscard = viewModel::discardDraft,
+        onAcknowledge = viewModel::acknowledgeDraftRestored
+    )
 
     LaunchedEffect(currentStep) { scrollState.scrollTo(0) }
 
@@ -188,7 +197,7 @@ fun FoodJournalScreen(
                                 value = uiState.meal,
                                 onValueChange = viewModel::onMealChange,
                                 modifier = Modifier.fillMaxWidth().height(140.dp),
-                                placeholder = { Text("e.g., Two slices of toast and coffee around 9am.") }
+                                placeholder = { PlaceholderText("e.g., Two slices of toast and coffee around 9am.") }
                             )
                         }
                         1 -> {
@@ -232,7 +241,7 @@ fun FoodJournalScreen(
                                 value = uiState.reflection,
                                 onValueChange = viewModel::onReflectionChange,
                                 modifier = Modifier.fillMaxWidth().height(140.dp),
-                                placeholder = { Text("Patterns, triggers, or anything you noticed...") }
+                                placeholder = { PlaceholderText("Patterns, triggers, or anything you noticed...") }
                             )
                         }
                     }

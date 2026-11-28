@@ -7,6 +7,7 @@ import androidx.room.RoomDatabase
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.lifepad.app.data.local.LifepadDatabase
 import com.lifepad.app.security.SecurityManager
+import java.io.File
 import net.sqlcipher.database.SupportFactory
 import com.lifepad.app.data.local.dao.AccountDao
 import com.lifepad.app.data.local.dao.BacklinkDao
@@ -45,6 +46,39 @@ import javax.inject.Singleton
 @InstallIn(SingletonComponent::class)
 object DatabaseModule {
     private const val TAG = "DatabaseModule"
+
+    /**
+     * If the live DB can't be opened, do NOT delete it. Move it to
+     * filesDir/db_quarantine/<timestamp>/ instead. The user (or a future build of
+     * the app) can recover it later. This is the difference between "lost forever"
+     * and "stored elsewhere, can be inspected".
+     */
+    private fun quarantineDatabaseFiles(context: Context, dbName: String) {
+        try {
+            val stamp = System.currentTimeMillis()
+            val quarantineDir = File(context.filesDir, "db_quarantine/$stamp").apply { mkdirs() }
+            val suffixes = listOf("", "-wal", "-shm", ".backup", ".tmp")
+            suffixes.forEach { suffix ->
+                val src = context.getDatabasePath("$dbName$suffix")
+                if (src.exists()) {
+                    val dst = File(quarantineDir, src.name)
+                    val moved = src.renameTo(dst)
+                    if (!moved) {
+                        // Rename across mounts can fail — fall back to copy + delete.
+                        try {
+                            src.copyTo(dst, overwrite = true)
+                            src.delete()
+                        } catch (e: Exception) {
+                            Log.e(TAG, "Failed to quarantine ${src.name}", e)
+                        }
+                    }
+                }
+            }
+            Log.w(TAG, "Quarantined unopenable DB to $quarantineDir")
+        } catch (e: Exception) {
+            Log.e(TAG, "Quarantine attempt failed", e)
+        }
+    }
 
     @Provides
     @Singleton
@@ -129,13 +163,12 @@ object DatabaseModule {
             database.openHelper.writableDatabase
             database
         } catch (e: Exception) {
-            Log.e(TAG, "Database open failed, recreating local DB", e)
+            Log.e(TAG, "Database open failed, quarantining old DB before recreating", e)
             database.close()
-            context.deleteDatabase(LifepadDatabase.DATABASE_NAME)
-            context.getDatabasePath("${LifepadDatabase.DATABASE_NAME}-wal").delete()
-            context.getDatabasePath("${LifepadDatabase.DATABASE_NAME}-shm").delete()
-            context.getDatabasePath("${LifepadDatabase.DATABASE_NAME}.backup").delete()
-            context.getDatabasePath("${LifepadDatabase.DATABASE_NAME}.tmp").delete()
+            // CRITICAL: never silently rm the user's data. Move every db-related file
+            // to a timestamped quarantine folder so it can be recovered manually
+            // (e.g. via adb pull) or restored later if the key situation resolves.
+            quarantineDatabaseFiles(context, LifepadDatabase.DATABASE_NAME)
 
             val recoveredBuilder = baseBuilder()
             if (isEncrypted) {

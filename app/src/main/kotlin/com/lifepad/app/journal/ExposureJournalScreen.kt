@@ -44,14 +44,17 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.lifepad.app.components.TimePickerDialog
+import com.lifepad.app.util.DateFormatUtil
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.lifepad.app.components.DraftRestoredSnackbarEffect
 import com.lifepad.app.components.EmotionSelector
 import com.lifepad.app.components.GuidedStepHeader
 import com.lifepad.app.components.MoodSelector
+import com.lifepad.app.components.PlaceholderText
 import com.lifepad.app.components.SudsRatingBar
 import com.lifepad.app.components.StepperIndicator
 
@@ -83,6 +86,13 @@ fun ExposureJournalScreen(
             viewModel.clearError()
         }
     }
+
+    DraftRestoredSnackbarEffect(
+        wasDraftRestored = uiState.wasDraftRestored,
+        snackbarHostState = snackbarHostState,
+        onDiscard = viewModel::discardDraft,
+        onAcknowledge = viewModel::acknowledgeDraftRestored
+    )
 
     LaunchedEffect(currentStep) {
         scrollState.scrollTo(0)
@@ -159,12 +169,12 @@ fun ExposureJournalScreen(
                     TextButton(onClick = { showDatePicker = true }) {
                         Icon(Icons.Default.CalendarMonth, contentDescription = null)
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text(java.text.SimpleDateFormat("MMM d, yyyy", java.util.Locale.getDefault()).format(java.util.Date(uiState.entryDate)))
+                        Text(DateFormatUtil.formatDate(uiState.entryDate))
                     }
                     TextButton(onClick = { showTimePicker = true }) {
                         Icon(Icons.Default.Schedule, contentDescription = null)
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text(java.text.SimpleDateFormat("h:mm a", java.util.Locale.getDefault()).format(java.util.Date(uiState.entryDate)))
+                        Text(DateFormatUtil.formatTime(uiState.entryDate))
                     }
                 }
 
@@ -192,13 +202,13 @@ fun ExposureJournalScreen(
                                 value = uiState.fearDescription,
                                 onValueChange = { viewModel.onFearDescriptionChange(it) },
                                 modifier = Modifier.fillMaxWidth().height(140.dp),
-                                placeholder = { Text("Briefly describe what's on your mind") }
+                                placeholder = { PlaceholderText("Briefly describe what's on your mind") }
                             )
                             OutlinedTextField(
                                 value = uiState.avoidanceBehavior,
                                 onValueChange = { viewModel.onAvoidanceBehaviorChange(it) },
                                 modifier = Modifier.fillMaxWidth().height(120.dp),
-                                placeholder = { Text("How are you avoiding it? e.g., Staying silent, leaving early, making excuses...") }
+                                placeholder = { PlaceholderText("How are you avoiding it? e.g., Staying silent, leaving early, making excuses...") }
                             )
                         }
                         1 -> {
@@ -234,7 +244,7 @@ fun ExposureJournalScreen(
                                 value = uiState.exposurePlan,
                                 onValueChange = { viewModel.onExposurePlanChange(it) },
                                 modifier = Modifier.fillMaxWidth().height(140.dp),
-                                placeholder = { Text("Capture your target feared outcome") }
+                                placeholder = { PlaceholderText("Capture your target feared outcome") }
                             )
                             SudsRatingBar(
                                 label = "Distress level during (rate after you do it)",
@@ -256,7 +266,7 @@ fun ExposureJournalScreen(
                                 value = uiState.reflection,
                                 onValueChange = { viewModel.onReflectionChange(it) },
                                 modifier = Modifier.fillMaxWidth().height(140.dp),
-                                placeholder = { Text("What actually happened? What did you learn? What surprised you?") }
+                                placeholder = { PlaceholderText("What actually happened? What did you learn? What surprised you?") }
                             )
                             Text(
                                 text = "Mood now",

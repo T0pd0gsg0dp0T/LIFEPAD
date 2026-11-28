@@ -65,9 +65,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lifepad.app.components.ErrorSnackbarHost
 import com.lifepad.app.data.local.entity.FolderEntity
 import com.lifepad.app.data.local.entity.NoteEntity
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import com.lifepad.app.util.DateFormatUtil
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -543,6 +541,5 @@ private fun FabMenuButton(
 }
 
 private fun formatDate(timestamp: Long): String {
-    val formatter = SimpleDateFormat("MMM d, yyyy 'at' h:mm a", Locale.getDefault())
-    return formatter.format(Date(timestamp))
+    return DateFormatUtil.formatDateTime(timestamp)
 }
